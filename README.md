@@ -57,6 +57,24 @@ The inverter and the battery are configured separately in **Settings**.
 > Never connect the RS232 port straight to an ESP32 or Arduino UART. It needs a proper RS232 level
 > shifter.
 
+### Battery over its own WiFi (BMS Meta hotspot)
+
+The ML200 can broadcast its own WiFi network (the one the **BMS Meta** app uses). To try it
+directly:
+
+1. Join the battery's WiFi in Android settings and stay connected when Android warns "no internet".
+2. In the app, go to **Settings → Find battery on WiFi → Scan**.
+3. The probe checks the usual ports of WiFi‑serial modules on the gateway (and on `10.10.100.254`
+   and `192.168.4.1`). For each open port it reports whether it speaks the Pylontech / PACE / Seplos
+   BMS protocol, Modbus TCP, a Solarman logger frame or a web page.
+4. If the BMS is found, tap **Use for battery** and the app connects.
+
+The app ties its sockets to WiFi, so Android doesn't send them over mobile data when the hotspot
+has no internet.
+
+If the probe finds the module but not a known protocol, tap the copy icon and share the report. It
+contains exactly what the module answers, so support for it can be added.
+
 ### Battery (Pylontech RS485 protocol, 9600 baud 8N1)
 
 The ML‑series BMS talks the Pylontech‑compatible protocol on its RS485 port. That is the same

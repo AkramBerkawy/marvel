@@ -46,6 +46,7 @@ class AppController extends ChangeNotifier {
     battery.setPollInterval(d);
     battery.address = config.bmsAddress;
     battery.protocolVersion = config.bmsProtocolVersion;
+    battery.capacityHintAh = config.batteryCapacityAh;
   }
 
   Future<void> start() async {

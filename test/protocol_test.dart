@@ -109,11 +109,11 @@ void main() {
       u8(2);
       u16(2731 + 251);
       u16(2731 + 243);
-      u16((-125) & 0xFFFF); // -12.5 A
+      u16((-1250) & 0xFFFF); // -12.5 A in 10 mA units
       u16(26419);
-      u16(15000); // 150 Ah
+      u16(15000); // 150 Ah in 10 mAh units
       u8(2);
-      u16(20000); // 200 Ah
+      u16(20000); // 200 Ah in 10 mAh units
       u16(57);
       final info = b.toBytes();
       final reply = buildPylonFrame(
@@ -121,7 +121,7 @@ void main() {
           cid2: 0,
           info: info.map((e) => e.toRadixString(16).padLeft(2, '0')).join().toUpperCase());
       final r = decodePylonReply(reply);
-      final a = BmsAnalog.parse(r.info);
+      final a = BmsAnalog.parse(r.info, capacityHintAh: 200);
       expect(a.hasAddressByte, isTrue);
       expect(a.cellVoltages.length, 8);
       expect(a.maxCell, closeTo(3.310, 1e-9));
@@ -131,6 +131,47 @@ void main() {
       expect(a.voltage, closeTo(26.419, 1e-9));
       expect(a.soc, closeTo(75, 1e-9));
       expect(a.cycles, 57);
+    });
+
+    test('detects genuine Pylontech units (100 mA, mAh)', () {
+      final b = BytesBuilder();
+      void u16(int v) => b.add([(v >> 8) & 0xFF, v & 0xFF]);
+      b.add([0, 2, 4]);
+      for (var i = 0; i < 4; i++) {
+        u16(3300);
+      }
+      b.addByte(1);
+      u16(2731 + 200);
+      u16((-125) & 0xFFFF); // -12.5 A in 100 mA units
+      u16(13210); // mV
+      u16(37500); // 37.5 Ah in mAh
+      b.addByte(2);
+      u16(50000); // 50 Ah in mAh
+      u16(12);
+      final a = BmsAnalog.parse(b.toBytes(), capacityHintAh: 50);
+      expect(a.totalAh, closeTo(50, 1e-9));
+      expect(a.current, closeTo(-12.5, 1e-9));
+      expect(a.voltage, closeTo(13.21, 1e-9));
+      expect(a.soc, closeTo(75, 1e-9));
+    });
+
+    test('detects 10 mV pack voltage', () {
+      final b = BytesBuilder();
+      void u16(int v) => b.add([(v >> 8) & 0xFF, v & 0xFF]);
+      b.add([0, 1, 8]);
+      for (var i = 0; i < 8; i++) {
+        u16(3300);
+      }
+      b.addByte(0);
+      u16(500);
+      u16(2640); // 26.40 V in 10 mV
+      u16(10000);
+      b.addByte(2);
+      u16(20000);
+      u16(1);
+      final a = BmsAnalog.parse(b.toBytes(), capacityHintAh: 200);
+      expect(a.voltage, closeTo(26.4, 1e-9));
+      expect(a.current, closeTo(5, 1e-9));
     });
 
     test('reports BMS error codes', () {

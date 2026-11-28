@@ -75,6 +75,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.dragFrom(const Offset(200, 600), const Offset(0, -900));
     await shot('3b_battery_scrolled');
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Find battery on WiFi'));
+    await tester.pumpAndSettle();
+    await shot('5_wifi_probe');
     await tester.runAsync(app.disconnectAll);
   });
 }

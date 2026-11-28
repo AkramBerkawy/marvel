@@ -11,6 +11,9 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.net.Inet4Address
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -106,6 +109,51 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result -> handle(call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "marvel_manager/net")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "bindWifi" -> result.success(bindWifi())
+                    "openWifiSettings" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                        result.success(null)
+                    }
+                    "unbind" -> {
+                        connectivity.bindProcessToNetwork(null)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private val connectivity: ConnectivityManager by lazy {
+        getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+
+    /**
+     * Routes this app's sockets over WiFi even when that WiFi has no internet
+     * (e.g. the battery's own hotspot) – otherwise Android silently uses
+     * mobile data. Returns the WiFi gateway / DHCP server address.
+     */
+    @Suppress("DEPRECATION")
+    private fun bindWifi(): Map<String, Any?> {
+        val wifi = connectivity.allNetworks.firstOrNull { n ->
+            connectivity.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        } ?: return mapOf("bound" to false)
+        val bound = connectivity.bindProcessToNetwork(wifi)
+        val lp = connectivity.getLinkProperties(wifi)
+        val gateway = lp?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+            ?.gateway?.hostAddress
+        val dhcp = if (Build.VERSION.SDK_INT >= 30) lp?.dhcpServerAddress?.hostAddress else null
+        val ip = lp?.linkAddresses?.firstOrNull { it.address is Inet4Address }?.address?.hostAddress
+        val caps = connectivity.getNetworkCapabilities(wifi)
+        return mapOf(
+            "bound" to bound,
+            "gateway" to (gateway ?: dhcp),
+            "ip" to ip,
+            "internet" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
+        )
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {

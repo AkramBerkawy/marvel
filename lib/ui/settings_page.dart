@@ -4,6 +4,7 @@ import '../services/config.dart';
 import '../services/device_service.dart';
 import '../transport/usb_transport.dart';
 import 'widgets.dart';
+import 'wifi_probe_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -16,6 +17,26 @@ class _SettingsPageState extends State<SettingsPage> {
   late AppConfig _c;
   bool _loaded = false;
   bool _scanning = false;
+  int _editorRev = 0;
+
+  Future<void> _findOnWifi() async {
+    final sel = await Navigator.push<ProbeSelection>(
+      context,
+      MaterialPageRoute(builder: (_) => const WifiProbePage()),
+    );
+    if (sel == null || !mounted) return;
+    setState(() {
+      _c.batterySource = BatterySource.bms;
+      _c.battery
+        ..type = LinkType.tcp
+        ..host = sel.host
+        ..port = sel.port;
+      if (sel.bmsAddress != null) _c.bmsAddress = sel.bmsAddress!;
+      if (sel.protocolVersion != null) _c.bmsProtocolVersion = sel.protocolVersion!;
+      _editorRev++;
+    });
+    await _saveAndConnect();
+  }
 
   @override
   void didChangeDependencies() {
@@ -91,14 +112,21 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
               ]),
             ),
+            OutlinedButton.icon(
+              onPressed: _findOnWifi,
+              icon: const Icon(Icons.wifi_find),
+              label: const Text('Find battery on WiFi'),
+            ),
             if (_c.batterySource == BatterySource.bms) ...[
               const Divider(),
               _LinkEditor(
+                key: ValueKey('bms-$_editorRev'),
                 config: _c.battery,
                 allowHid: false,
                 help: const {
                   LinkType.tcp:
-                      'RS485‑WiFi bridge (e.g. Elfin EW11) on the battery RS485 port, 9600 baud 8N1, TCP server.',
+                      'The battery\'s own WiFi (join its hotspot first, then use "Find battery on WiFi"), '
+                          'or an RS485‑WiFi bridge (e.g. Elfin EW11) on its RS485 port at 9600 baud.',
                   LinkType.usbSerial: 'USB‑RS485 adapter + OTG cable into the battery RS485 port (A/B pins).',
                   LinkType.demo: 'Simulated BMS – no hardware needed.',
                 },
@@ -108,6 +136,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Row(children: [
                 Expanded(
                   child: _NumberField(
+                    key: ValueKey('adr-$_editorRev'),
                     label: 'BMS address (ADR)',
                     value: _c.bmsAddress,
                     onChanged: (v) => _c.bmsAddress = v,
@@ -116,6 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<int>(
+                    key: ValueKey('ver-$_editorRev'),
                     initialValue: _c.bmsProtocolVersion,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Protocol ver.', border: OutlineInputBorder()),
@@ -245,7 +275,7 @@ class _StatusDot extends StatelessWidget {
 }
 
 class _LinkEditor extends StatefulWidget {
-  const _LinkEditor({required this.config, required this.allowHid, required this.help, required this.onChanged});
+  const _LinkEditor({super.key, required this.config, required this.allowHid, required this.help, required this.onChanged});
   final LinkConfig config;
   final bool allowHid;
   final Map<LinkType, String> help;
@@ -345,7 +375,7 @@ class _LinkEditorState extends State<_LinkEditor> {
 }
 
 class _NumberField extends StatelessWidget {
-  const _NumberField({required this.label, required this.value, required this.onChanged});
+  const _NumberField({super.key, required this.label, required this.value, required this.onChanged});
   final String label;
   final int value;
   final ValueChanged<int> onChanged;

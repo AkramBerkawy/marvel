@@ -4,6 +4,7 @@ import 'device_service.dart';
 class BatteryService extends DeviceService {
   int address = 2;
   int protocolVersion = 0x20;
+  double capacityHintAh = 200;
 
   BmsAnalog? analog;
   BmsAlarms? alarms;
@@ -45,7 +46,7 @@ class BatteryService extends DeviceService {
 
   @override
   Future<void> poll() async {
-    final a = BmsAnalog.parse((await request(PylonCid2.analog)).info);
+    final a = BmsAnalog.parse((await request(PylonCid2.analog)).info, capacityHintAh: capacityHintAh);
     analog = a;
     try {
       alarms = BmsAlarms.parse((await request(PylonCid2.alarm)).info,

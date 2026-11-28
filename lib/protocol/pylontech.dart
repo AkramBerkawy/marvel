@@ -7,6 +7,7 @@
 //         every field is ASCII-hex; LENGTH = LCHKSUM(4bit) + LENID(12bit)
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 class PylonException implements Exception {
@@ -158,7 +159,8 @@ class BmsAnalog {
   double get cellDelta => maxCell - minCell;
   double get maxTemp => temperatures.isEmpty ? 0 : temperatures.reduce((a, b) => a > b ? a : b);
 
-  factory BmsAnalog.parse(Uint8List info) {
+  /// [capacityHintAh] (nominal pack capacity) disambiguates capacity units.
+  factory BmsAnalog.parse(Uint8List info, {double? capacityHintAh}) {
     final r = _Reader(info);
     r.u8(); // DATAFLAG
     // Pylontech v2 includes a pack address byte before the cell count; some
@@ -176,16 +178,43 @@ class BmsAnalog {
     for (var i = 0; i < tCount; i++) {
       temps.add((r.u16() - 2731) / 10.0);
     }
-    final current = r.s16() / 10.0; // 100 mA units
-    final voltage = r.u16() / 1000.0;
-    var remain = r.u16() / 100.0; // 10 mAh units -> Ah
+    // Units differ between BMS families that share this frame format:
+    //   genuine Pylontech : current 100 mA, voltage mV,  capacity mAh
+    //   PACE / Seplos etc.: current  10 mA, voltage mV or 10 mV, capacity 10 mAh
+    final currentRaw = r.s16();
+    final voltageRaw = r.u16();
+    final remainRaw = r.u16();
     final userDefined = r.u8();
-    var total = r.u16() / 100.0;
+    final totalRaw = r.u16();
     final cycles = r.remaining() >= 2 ? r.u16() : 0;
+
+    // Pack voltage: whichever scale matches the sum of the cells.
+    final cellSum = cv.fold<double>(0, (a, b) => a + b);
+    var voltage = voltageRaw / 1000.0;
+    if (cellSum > 0 && (voltageRaw / 100.0 - cellSum).abs() < (voltage - cellSum).abs()) {
+      voltage = voltageRaw / 100.0;
+    }
+
+    double remain, total;
+    bool mAhUnits;
     if (userDefined == 4 && r.remaining() >= 6) {
       remain = r.u24() / 1000.0;
       total = r.u24() / 1000.0;
+      mAhUnits = true;
+    } else {
+      // Pick the capacity scale closest to the known pack size.
+      final hint = capacityHintAh ?? 0;
+      final asMah = totalRaw / 1000.0;
+      final as10mAh = totalRaw / 100.0;
+      if (hint > 0) {
+        mAhUnits = (log(asMah / hint)).abs() < (log(as10mAh / hint)).abs();
+      } else {
+        mAhUnits = asMah >= 20; // e.g. 50000 -> 50 Ah rather than 500 Ah
+      }
+      remain = remainRaw / (mAhUnits ? 1000.0 : 100.0);
+      total = mAhUnits ? asMah : as10mAh;
     }
+    final current = currentRaw / (mAhUnits ? 10.0 : 100.0);
     return BmsAnalog(
       cellVoltages: cv,
       temperatures: temps,

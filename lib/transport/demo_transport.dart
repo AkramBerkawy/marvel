@@ -164,7 +164,7 @@ class DemoTransport extends Transport {
           u16((t * 10).round() + 2731 + p._rnd.nextInt(3));
         }
         final a = p.batteryCurrent(p.pv1 + p.pv2, p.load);
-        u16((a * 10).round() & 0xFFFF);
+        u16((a * 100).round() & 0xFFFF); // 10 mA units (PACE/Seplos style)
         u16((p.packV * 1000).round());
         u16((p.soc * 200).round()); // 10 mAh units of 200 Ah
         u8(2);
