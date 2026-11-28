@@ -1,0 +1,365 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../services/config.dart';
+import '../services/device_service.dart';
+import '../transport/usb_transport.dart';
+import 'widgets.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late AppConfig _c;
+  bool _loaded = false;
+  bool _scanning = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      final src = AppScope.of(context).config;
+      _c = AppConfig(
+        inverter: LinkConfig.fromJson(src.inverter.toJson(), defaultBaud: 2400),
+        battery: LinkConfig.fromJson(src.battery.toJson(), defaultBaud: 9600),
+        batterySource: src.batterySource,
+        bmsAddress: src.bmsAddress,
+        bmsProtocolVersion: src.bmsProtocolVersion,
+        pollSeconds: src.pollSeconds,
+        batteryCapacityAh: src.batteryCapacityAh,
+        batteryNominalVoltage: src.batteryNominalVoltage,
+        autoConnect: src.autoConnect,
+      );
+      _loaded = true;
+    }
+  }
+
+  Future<void> _saveAndConnect() async {
+    final app = AppScope.of(context);
+    await app.saveConfig(_c);
+    await app.connectAll();
+    if (mounted) {
+      final ok = app.inverter.isConnected && (!app.usesBms || app.battery.isConnected);
+      toast(context, ok ? 'Connected' : 'Saved – check connection status', error: !ok);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Connections & settings')),
+      body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
+        SectionCard(
+          title: 'Inverter – Axpert VMIII Twin',
+          icon: Icons.solar_power,
+          trailing: _StatusDot(app.inverter),
+          child: _LinkEditor(
+            config: _c.inverter,
+            allowHid: true,
+            help: const {
+              LinkType.tcp:
+                  'Use a WiFi‑RS232 bridge (e.g. Elfin EW11/EW10, USR‑W610) wired to the inverter RS232 port, '
+                      'set to 2400 baud 8N1, TCP server, transparent mode.',
+              LinkType.usbSerial:
+                  'USB‑RS232 adapter (CH340/CP2102/FTDI/PL2303) + OTG cable into the inverter RS232 (RJ45) port.',
+              LinkType.usbHid: 'USB OTG cable from the phone directly to the inverter\'s USB‑B port.',
+              LinkType.demo: 'Simulated inverter – no hardware needed.',
+            },
+            onChanged: () => setState(() {}),
+          ),
+        ),
+        SectionCard(
+          title: 'Battery – Marvel ML200‑25.6‑W01',
+          icon: Icons.battery_full,
+          trailing: app.usesBms ? _StatusDot(app.battery) : null,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            RadioGroup<BatterySource>(
+              groupValue: _c.batterySource,
+              onChanged: (v) => setState(() => _c.batterySource = v!),
+              child: Column(children: [
+                for (final s in BatterySource.values)
+                  RadioListTile<BatterySource>(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: s,
+                    title: Text(s.label),
+                  ),
+              ]),
+            ),
+            if (_c.batterySource == BatterySource.bms) ...[
+              const Divider(),
+              _LinkEditor(
+                config: _c.battery,
+                allowHid: false,
+                help: const {
+                  LinkType.tcp:
+                      'RS485‑WiFi bridge (e.g. Elfin EW11) on the battery RS485 port, 9600 baud 8N1, TCP server.',
+                  LinkType.usbSerial: 'USB‑RS485 adapter + OTG cable into the battery RS485 port (A/B pins).',
+                  LinkType.demo: 'Simulated BMS – no hardware needed.',
+                },
+                onChanged: () => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: _NumberField(
+                    label: 'BMS address (ADR)',
+                    value: _c.bmsAddress,
+                    onChanged: (v) => _c.bmsAddress = v,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    initialValue: _c.bmsProtocolVersion,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Protocol ver.', border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: 0x20, child: Text('v2.0')),
+                      DropdownMenuItem(value: 0x25, child: Text('v3.5')),
+                      DropdownMenuItem(value: 0x21, child: Text('v2.1')),
+                    ],
+                    onChanged: (v) => _c.bmsProtocolVersion = v ?? 0x20,
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: !app.battery.isConnected || _scanning
+                      ? null
+                      : () async {
+                          setState(() => _scanning = true);
+                          final found = await app.battery.scan();
+                          if (!mounted) return;
+                          setState(() {
+                            _scanning = false;
+                            if (found.isNotEmpty) _c.bmsAddress = found.first;
+                          });
+                          toast(this.context,
+                              found.isEmpty ? 'No BMS answered (0–16)' : 'BMS found at address ${found.join(', ')}');
+                        },
+                  icon: _scanning
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.search),
+                  label: const Text('Scan for BMS address'),
+                ),
+              ),
+            ],
+            const Divider(),
+            Row(children: [
+              Expanded(
+                child: _NumberField(
+                  label: 'Capacity (Ah)',
+                  value: _c.batteryCapacityAh.round(),
+                  onChanged: (v) => _c.batteryCapacityAh = v.toDouble(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextFormField(
+                  initialValue: _c.batteryNominalVoltage.toString(),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Nominal voltage', border: OutlineInputBorder()),
+                  onChanged: (s) => _c.batteryNominalVoltage = double.tryParse(s) ?? 25.6,
+                ),
+              ),
+            ]),
+          ]),
+        ),
+        SectionCard(
+          title: 'App',
+          icon: Icons.settings,
+          child: Column(children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Refresh every'),
+              trailing: DropdownButton<int>(
+                value: _c.pollSeconds,
+                items: [
+                  for (final s in const [2, 5, 10, 30, 60]) DropdownMenuItem(value: s, child: Text('$s s')),
+                ],
+                onChanged: (v) => setState(() => _c.pollSeconds = v ?? 5),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Connect automatically on start'),
+              value: _c.autoConnect,
+              onChanged: (v) => setState(() => _c.autoConnect = v),
+            ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            'Tip: the inverter\'s own WiFi stick (SmartESS / WatchPower) talks only to the cloud. '
+            'For direct local control use one of the links above.',
+            style: t.textTheme.bodySmall,
+          ),
+        ),
+      ]),
+      persistentFooterButtons: [
+        OutlinedButton.icon(
+          onPressed: app.disconnectAll,
+          icon: const Icon(Icons.link_off),
+          label: const Text('Disconnect'),
+        ),
+        FilledButton.icon(
+          onPressed: _saveAndConnect,
+          icon: const Icon(Icons.link),
+          label: const Text('Save & connect'),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot(this.s);
+  final DeviceService s;
+
+  @override
+  Widget build(BuildContext context) {
+    final (c, txt) = switch (s.state) {
+      LinkState.connected => (EnergyColors.battery, 'online'),
+      LinkState.connecting => (EnergyColors.solar, 'connecting'),
+      LinkState.error => (EnergyColors.danger, 'error'),
+      LinkState.disconnected => (Colors.grey, 'offline'),
+    };
+    return Tooltip(
+      message: s.lastError ?? txt,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.circle, size: 10, color: c),
+        const SizedBox(width: 4),
+        Text(txt, style: Theme.of(context).textTheme.labelSmall),
+      ]),
+    );
+  }
+}
+
+class _LinkEditor extends StatefulWidget {
+  const _LinkEditor({required this.config, required this.allowHid, required this.help, required this.onChanged});
+  final LinkConfig config;
+  final bool allowHid;
+  final Map<LinkType, String> help;
+  final VoidCallback onChanged;
+
+  @override
+  State<_LinkEditor> createState() => _LinkEditorState();
+}
+
+class _LinkEditorState extends State<_LinkEditor> {
+  List<UsbDeviceInfo> _devices = const [];
+
+  LinkConfig get c => widget.config;
+
+  Future<void> _refreshUsb() async {
+    final d = await UsbDeviceInfo.list();
+    if (mounted) setState(() => _devices = d);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (c.type == LinkType.usbHid || c.type == LinkType.usbSerial) _refreshUsb();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final types = LinkType.values.where((t) => widget.allowHid || t != LinkType.usbHid).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      DropdownButtonFormField<LinkType>(
+        initialValue: c.type,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Connection', border: OutlineInputBorder()),
+        items: [for (final t in types) DropdownMenuItem(value: t, child: Text(t.label))],
+        onChanged: (v) {
+          setState(() => c.type = v!);
+          if (v == LinkType.usbHid || v == LinkType.usbSerial) _refreshUsb();
+          widget.onChanged();
+        },
+      ),
+      if (widget.help[c.type] != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          child: Text(widget.help[c.type]!, style: Theme.of(context).textTheme.bodySmall),
+        ),
+      const SizedBox(height: 8),
+      if (c.type == LinkType.tcp)
+        Row(children: [
+          Expanded(
+            flex: 3,
+            child: TextFormField(
+              initialValue: c.host,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(labelText: 'Bridge IP / host', border: OutlineInputBorder()),
+              onChanged: (s) => c.host = s.trim(),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: _NumberField(label: 'Port', value: c.port, onChanged: (v) => c.port = v),
+          ),
+        ]),
+      if (c.type == LinkType.usbSerial || c.type == LinkType.usbHid) ...[
+        Row(children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              initialValue: _devices.any((d) => d.key == c.usbDevice) ? c.usbDevice : '',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'USB device', border: OutlineInputBorder()),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('First matching device')),
+                for (final d in _devices)
+                  DropdownMenuItem(value: d.key, child: Text('${d.label} (${d.key})', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => c.usbDevice = v ?? '',
+            ),
+          ),
+          IconButton(onPressed: _refreshUsb, icon: const Icon(Icons.usb), tooltip: 'Rescan USB'),
+        ]),
+        if (c.type == LinkType.usbSerial) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: c.baudRate,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Baud rate', border: OutlineInputBorder()),
+            items: [
+              for (final b in const [2400, 9600, 19200, 115200])
+                DropdownMenuItem(value: b, child: Text('$b')),
+            ],
+            onChanged: (v) => c.baudRate = v ?? c.baudRate,
+          ),
+        ],
+      ],
+    ]);
+  }
+}
+
+class _NumberField extends StatelessWidget {
+  const _NumberField({required this.label, required this.value, required this.onChanged});
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      initialValue: '$value',
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+      onChanged: (s) {
+        final v = int.tryParse(s);
+        if (v != null) onChanged(v);
+      },
+    );
+  }
+}

@@ -1,0 +1,109 @@
+# Marvel Manager
+
+![Screenshots](docs/screenshots.png)
+
+An Android app (Flutter) to monitor and control a **Marvel Axpert VMIII Twin** inverter and a
+**Marvel ML200‑25.6‑W01** LiFePO4 battery (25.6 V, 200 Ah, 8S) directly over your local
+connection, with no cloud.
+
+## Features
+
+**Dashboard**
+- Live power flow: solar (PV1 + PV2), grid, load, battery and inverter temperature
+- Battery SOC, current, power and time to full or empty
+- 2‑hour history chart of solar, load and battery power
+- Quick switches for output source priority (Utility / Solar / SBU) and charger priority
+- Inverter warning and fault banner (decoded from QPIWS)
+
+**Inverter**
+- All QPIGS / QPIGS2 values: PV1, PV2, grid, output, load, bus, heat sink and battery
+- Device info: protocol, serial number and firmware
+- Settings, each confirmed before it is sent:
+  - Output and charger source priority, AC input range
+  - Max charging current and max utility charging current (choices read from the inverter)
+  - Battery type
+  - Bulk/CV, float, cut‑off, back‑to‑grid and back‑to‑battery voltages
+  - One‑tap **LiFePO4 8S preset** (28.4 / 27.2 / 24.0 / 25.0 / 27.0 V). Check these against the battery manual first.
+  - Enable/disable flags: buzzer, backlight, power saving, overload bypass, auto restart and others
+- **Command console** to send any raw PI30 command
+
+**Battery (with the BMS connected)**
+- SOC, voltage, current, remaining Ah, energy left, cycles
+- Voltage of each of the 8 cells, with the highest and lowest cell marked and the cell delta
+- All temperature sensors
+- BMS charge/discharge limits and whether charging/discharging is allowed
+- BMS alarms and protections
+- Address scan (0–16)
+
+Without the BMS link, the battery tab uses the inverter's own battery readings.
+
+**Demo mode:** the app starts with simulated devices, so you can try it before wiring anything.
+
+## Connecting the hardware
+
+The inverter and the battery are configured separately in **Settings**.
+
+### Inverter (PI30 protocol, 2400 baud 8N1)
+
+| Option | What you need |
+|---|---|
+| **Inverter USB port (OTG)** | A USB‑OTG cable from the phone to the inverter's USB‑B port. Simplest option, no extra hardware. |
+| **USB‑serial adapter (OTG)** | A USB‑RS232 adapter (CH340, CP2102, FTDI or PL2303) plus the RJ45‑to‑DB9 cable that came with the inverter. |
+| **WiFi/LAN bridge (TCP)** | An RS232‑to‑WiFi bridge such as the Elfin EW11/EW10 or USR‑W610 on the RS232 port. Set it to 2400 8N1, TCP server, transparent mode. Enter its IP and port (often 8899) in the app. Works whenever the phone is on your WiFi. |
+
+> The stock WiFi stick (SmartESS / WatchPower) only talks to the vendor cloud. It cannot be used for
+> local control.
+
+> Never connect the RS232 port straight to an ESP32 or Arduino UART. It needs a proper RS232 level
+> shifter.
+
+### Battery (Pylontech RS485 protocol, 9600 baud 8N1)
+
+The ML‑series BMS talks the Pylontech‑compatible protocol on its RS485 port. That is the same
+protocol the inverter uses when its battery type is set to *PYL*.
+
+| Option | What you need |
+|---|---|
+| **USB‑serial adapter (OTG)** | A USB‑RS485 adapter wired to the battery's RS485 A/B pins. Set the baud rate to 9600. |
+| **WiFi/LAN bridge (TCP)** | An RS485‑to‑WiFi bridge (Elfin EW11) on the battery's RS485 port, 9600 8N1, TCP server. |
+
+The BMS address is usually **2** (the Pylontech default). Use **Scan for BMS address** if no data
+appears. If your firmware expects protocol version 3.5, change *Protocol ver.* to v3.5.
+
+> Most phones have one USB port. To use USB for both devices at once you need an OTG hub, or put
+> one device on a WiFi bridge. Two WiFi bridges is the most convenient setup.
+
+## Building
+
+```bash
+flutter pub get
+flutter test
+flutter build apk --release --split-per-abi
+# build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+```
+
+Every push also builds the APKs on GitHub Actions (`.github/workflows/android.yml`). Download them
+from the run's **Artifacts**.
+
+The release build is signed with the debug key so you can sideload it. Add your own keystore in
+`android/app/build.gradle.kts` before publishing it anywhere.
+
+## Code layout
+
+```
+lib/
+  protocol/pi30.dart        Axpert PI30: CRC, frames, QPIGS/QPIGS2/QPIRI/QPIWS/QFLAG parsers, setting commands
+  protocol/pylontech.dart   Pylontech RS485: frame/checksum, analog (0x42), alarms (0x44), limits (0x92), info (0x51)
+  transport/                TCP socket, USB (native), demo simulator
+  services/                 Polling, command queue, history, config persistence
+  ui/                       Dashboard, inverter, battery, settings, console
+android/app/src/main/kotlin/.../MainActivity.kt
+                            USB bridge: usb-serial-for-android for adapters, raw HID for the inverter USB port
+```
+
+## Notes and limits
+
+- The VMIII Twin firmware variants differ slightly. If a setting is rejected (`NAK`), use the
+  command console to see what the inverter accepts.
+- PV2 values come from `QPIGS2`. If the inverter does not answer it, PV2 is hidden automatically.
+- The app polls only while it is open. It does not run in the background.
