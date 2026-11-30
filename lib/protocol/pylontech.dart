@@ -141,6 +141,12 @@ class BmsAnalog {
     required this.totalAh,
     required this.cycles,
     this.hasAddressByte = true,
+    this.socOverride,
+    this.soh,
+    this.designAh,
+    this.chargeMos,
+    this.dischargeMos,
+    this.modeLabel,
   });
 
   final List<double> cellVoltages; // V
@@ -152,7 +158,15 @@ class BmsAnalog {
   final int cycles;
   final bool hasAddressByte;
 
-  double get soc => totalAh <= 0 ? 0 : (remainingAh / totalAh * 100).clamp(0, 100);
+  /// Values some BMS report directly (XD protocol).
+  final double? socOverride;
+  final int? soh;
+  final double? designAh;
+  final bool? chargeMos;
+  final bool? dischargeMos;
+  final String? modeLabel;
+
+  double get soc => socOverride ?? (totalAh <= 0 ? 0 : (remainingAh / totalAh * 100).clamp(0, 100));
   double get power => voltage * current;
   double get maxCell => cellVoltages.isEmpty ? 0 : cellVoltages.reduce((a, b) => a > b ? a : b);
   double get minCell => cellVoltages.isEmpty ? 0 : cellVoltages.reduce((a, b) => a < b ? a : b);

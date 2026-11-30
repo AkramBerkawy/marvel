@@ -109,6 +109,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result -> handle(call, result) }
+        val ble = BleBridge(this)
+        bleBridge = ble
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "marvel_manager/ble")
+            .setMethodCallHandler { call, result -> ble.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "marvel_manager/net")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -124,6 +128,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private var bleBridge: BleBridge? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == BleBridge.PERMISSION_REQUEST) bleBridge?.onPermissionResult(grantResults)
     }
 
     private val connectivity: ConnectivityManager by lazy {
@@ -321,6 +332,7 @@ class MainActivity : FlutterActivity() {
         links.values.forEach { it.close() }
         links.clear()
         io.shutdownNow()
+        bleBridge?.dispose()
         super.onDestroy()
     }
 }

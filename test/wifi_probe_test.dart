@@ -4,8 +4,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marvel_manager/protocol/pylontech.dart';
+import 'package:marvel_manager/protocol/xdbms.dart';
 import 'package:marvel_manager/services/wifi_probe.dart';
 import 'package:marvel_manager/transport/demo_transport.dart';
+import 'package:marvel_manager/transport/transport.dart';
 
 /// Fake WiFi module: a TCP server that relays to the demo BMS.
 Future<ServerSocket> fakeBmsBridge() async {
@@ -33,6 +35,26 @@ void main() {
     expect(r!.kind, ProbeKind.pylontech);
     expect(r.bmsAddress, 2);
     expect(r.summary, contains('8 cells'));
+    await server.close();
+  });
+
+  test('probe identifies a BMS Meta (XD) battery behind a TCP bridge', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((client) {
+      final bms = DemoTransport(bms: true);
+      bms.open().then((_) {
+        client.listen((data) async {
+          // Only answer binary XD frames for address 1 (ignore Pylontech ASCII).
+          if (data.length < 3 || data[0] != 0x7E || data[1] > 0x10 || data[2] != 1) return;
+          final reply = await bms.transactWith(Uint8List.fromList(data), extractXdFrame);
+          client.add(reply);
+        });
+      });
+    });
+    final r = await WifiProbe().probe('127.0.0.1', server.port);
+    expect(r!.kind, ProbeKind.xd);
+    expect(r.bmsAddress, 1);
+    expect(r.protocolVersion, 1);
     await server.close();
   });
 

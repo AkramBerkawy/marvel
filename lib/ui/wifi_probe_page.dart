@@ -7,11 +7,14 @@ import 'widgets.dart';
 
 /// What the user picked on the probe page.
 class ProbeSelection {
-  ProbeSelection(this.host, this.port, {this.bmsAddress, this.protocolVersion});
+  ProbeSelection(this.host, this.port, {this.bmsAddress, this.protocolVersion, this.xd = false});
   final String host;
   final int port;
   final int? bmsAddress;
   final int? protocolVersion;
+
+  /// True when the BMS answered the BMS Meta ("XD") protocol.
+  final bool xd;
 }
 
 /// Scans the WiFi the phone is on (e.g. the battery's own hotspot) for a
@@ -30,6 +33,7 @@ class _WifiProbePageState extends State<WifiProbePage> {
   bool _scanning = false;
   String _status = '';
   final List<ProbeResult> _results = [];
+  List<(String, String)> _hlk = const [];
   bool _done = false;
 
   @override
@@ -49,16 +53,22 @@ class _WifiProbePageState extends State<WifiProbePage> {
 
   Future<void> _scan() async {
     await _refreshWifi();
-    final typed = _host.text.trim();
-    final hosts = [
-      if (typed.isNotEmpty) typed,
-      ...fallbackHosts.where((h) => h != typed),
-    ];
     setState(() {
       _scanning = true;
       _done = false;
       _results.clear();
+      _hlk = const [];
+      _status = 'Looking for Hi‑Link WiFi modules…';
     });
+    final hlk = await WifiProbe.discoverHiLink(gateway: _wifi?.gateway);
+    if (!mounted) return;
+    setState(() => _hlk = hlk);
+    final typed = _host.text.trim();
+    final hosts = <String>{
+      for (final h in hlk) h.$1,
+      if (typed.isNotEmpty) typed,
+      ...fallbackHosts,
+    }.toList();
     await _probe.scan(
       hosts,
       onStatus: (s) => mounted ? setState(() => _status = s) : null,
@@ -77,6 +87,9 @@ class _WifiProbePageState extends State<WifiProbePage> {
     final w = _wifi;
     final b = StringBuffer('Marvel Manager WiFi probe\n');
     b.writeln('Phone IP: ${w?.ip ?? '?'}, gateway: ${w?.gateway ?? '?'}, internet: ${w?.internet ?? '?'}');
+    for (final h in _hlk) {
+      b.writeln('Hi-Link module ${h.$1}: ${h.$2}');
+    }
     if (_results.isEmpty) b.writeln('No open ports found on ${_host.text} or fallback addresses.');
     for (final r in _results) {
       b.writeln(r.report());
@@ -166,6 +179,14 @@ class _WifiProbePageState extends State<WifiProbePage> {
             ],
           ]),
         ),
+        if (_hlk.isNotEmpty)
+          SectionCard(
+            title: 'Hi‑Link WiFi module found',
+            icon: Icons.router,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final h in _hlk) Text('${h.$1} – ${h.$2.trim()}'),
+            ]),
+          ),
         for (final r in _results) _ResultCard(result: r),
         if (_done && _results.isEmpty)
           const SectionCard(
@@ -221,7 +242,8 @@ class _ResultCard extends StatelessWidget {
               ? FilledButton(
                   onPressed: () => Navigator.pop(
                     context,
-                    ProbeSelection(r.host, r.port, bmsAddress: r.bmsAddress, protocolVersion: r.protocolVersion),
+                    ProbeSelection(r.host, r.port,
+                        bmsAddress: r.bmsAddress, protocolVersion: r.protocolVersion, xd: r.kind == ProbeKind.xd),
                   ),
                   child: const Text('Use for battery'),
                 )

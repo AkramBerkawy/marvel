@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../protocol/pi30.dart';
 import '../protocol/pylontech.dart';
+import '../protocol/xdbms.dart';
 import 'transport.dart';
 
 /// Shared simulated plant so the inverter and battery demos agree.
@@ -139,6 +140,7 @@ class DemoTransport extends Transport {
 
   // --------------------------------------------------------------------- BMS
   Uint8List _bms(Uint8List frame) {
+    if (frame.length > 8 && frame[0] == 0x7E && frame[1] < 0x10) return _xd(frame);
     final text = ascii.decode(frame);
     final adr = int.parse(text.substring(3, 5), radix: 16);
     final cid2 = int.parse(text.substring(7, 9), radix: 16);
@@ -203,6 +205,59 @@ class DemoTransport extends Transport {
         return _pylonReply(adr, 0x04, Uint8List(0));
     }
     return _pylonReply(adr, 0x00, b.toBytes());
+  }
+
+  /// Simulated BMS Meta ("XD") battery.
+  Uint8List _xd(Uint8List req) {
+    final ver = req[1], adr = req[2], reg = (req[4] << 8) | req[5];
+    final p = _p;
+    final d = BytesBuilder();
+    void u16(int v) => d.add([(v >> 8) & 0xFF, v & 0xFF]);
+    switch (reg) {
+      case XdReg.live:
+        d.addByte(8);
+        final base = (p.packV / 8 * 1000).round();
+        for (var i = 0; i < 8; i++) {
+          u16(base + p._rnd.nextInt(10) - 5 + (i == 2 ? 8 : 0));
+        }
+        d.addByte(4);
+        for (final t in [24.6, 25.1, 26.0, 27.3]) {
+          u16((t * 10).round() + 2730);
+        }
+        final a = p.batteryCurrent(p.pv1 + p.pv2, p.load);
+        final mag = (a.abs() * 10).round() & 0x3FFF;
+        u16((a < 0 ? 0x8000 : 0) | 0x4000 | mag);
+        u16((p.packV * 100).round());
+        u16((p.soc * 20).round()); // remaining 0.1 Ah of 200 Ah
+        u16(2000);
+        u16(87);
+        u16(2000);
+        u16(p.soc.round());
+        if (ver == 1) {
+          u16(99); // SOH
+          d.add(List.filled(14, 0));
+          u16(3); // balance current 0.3 A
+          d.add([0, 0]);
+        }
+      case XdReg.status:
+        d.addByte(8);
+        d.add(List.filled(8, 0));
+        d.addByte(4);
+        d.add(List.filled(4, 0));
+        d.add([0, 0, 0, 1, 0, 0, 0x06, 0, 0]); // mode charging, both MOSFETs on
+      case XdReg.deviceInfo:
+        d.add(ascii.encode('V1.2.7'.padRight(20)));
+        d.add(ascii.encode('ML200-25.6-W01'.padRight(20)));
+        d.add(ascii.encode('XDZN2400123456'.padRight(20)));
+      default:
+        final body = [0x7E, ver, adr, 0x83, req[4], req[5], 0, 0];
+        final c = xdCrc(body);
+        return Uint8List.fromList([...body, c >> 8, c & 0xFF, 0x0D]);
+    }
+    final data = d.toBytes();
+    final body = [0x7E, ver, adr, 0x03, req[4], req[5], data.length >> 8, data.length & 0xFF, ...data];
+    final c = xdCrc(body);
+    return Uint8List.fromList([...body, c >> 8, c & 0xFF, 0x0D]);
   }
 
   Uint8List _pylonReply(int adr, int rtn, Uint8List info) {

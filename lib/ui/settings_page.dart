@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/battery_service.dart';
 import '../services/config.dart';
+import '../transport/ble_transport.dart';
 import '../services/device_service.dart';
 import '../transport/usb_transport.dart';
 import 'widgets.dart';
@@ -32,7 +34,12 @@ class _SettingsPageState extends State<SettingsPage> {
         ..host = sel.host
         ..port = sel.port;
       if (sel.bmsAddress != null) _c.bmsAddress = sel.bmsAddress!;
-      if (sel.protocolVersion != null) _c.bmsProtocolVersion = sel.protocolVersion!;
+      if (sel.xd) {
+        _c.bmsProtocol = BmsProtocol.xd;
+      } else if (sel.protocolVersion != null) {
+        _c.bmsProtocol = BmsProtocol.pylontech;
+        _c.bmsProtocolVersion = sel.protocolVersion!;
+      }
       _editorRev++;
     });
     await _saveAndConnect();
@@ -47,6 +54,7 @@ class _SettingsPageState extends State<SettingsPage> {
         inverter: LinkConfig.fromJson(src.inverter.toJson(), defaultBaud: 2400),
         battery: LinkConfig.fromJson(src.battery.toJson(), defaultBaud: 9600),
         batterySource: src.batterySource,
+        bmsProtocol: src.bmsProtocol,
         bmsAddress: src.bmsAddress,
         bmsProtocolVersion: src.bmsProtocolVersion,
         pollSeconds: src.pollSeconds,
@@ -81,7 +89,7 @@ class _SettingsPageState extends State<SettingsPage> {
           trailing: _StatusDot(app.inverter),
           child: _LinkEditor(
             config: _c.inverter,
-            allowHid: true,
+            types: const [LinkType.demo, LinkType.tcp, LinkType.usbSerial, LinkType.usbHid],
             help: const {
               LinkType.tcp:
                   'Use a WiFi‑RS232 bridge (e.g. Elfin EW11/EW10, USR‑W610) wired to the inverter RS232 port, '
@@ -119,11 +127,31 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             if (_c.batterySource == BatterySource.bms) ...[
               const Divider(),
+              DropdownButtonFormField<BmsProtocol>(
+                key: ValueKey('proto-$_editorRev'),
+                initialValue: _c.bmsProtocol,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'BMS protocol', border: OutlineInputBorder()),
+                items: [
+                  for (final p in BmsProtocol.values)
+                    DropdownMenuItem(value: p, child: Text(p.label, overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) => setState(() {
+                  _c.bmsProtocol = v!;
+                  // Sensible defaults per protocol.
+                  _c.bmsAddress = v == BmsProtocol.xd ? 1 : 2;
+                  if (v == BmsProtocol.xd && _c.battery.type == LinkType.usbSerial) _c.battery.type = LinkType.ble;
+                  _editorRev++;
+                }),
+              ),
+              const SizedBox(height: 12),
               _LinkEditor(
                 key: ValueKey('bms-$_editorRev'),
                 config: _c.battery,
-                allowHid: false,
+                types: const [LinkType.demo, LinkType.ble, LinkType.tcp, LinkType.usbSerial],
                 help: const {
+                  LinkType.ble: 'Direct Bluetooth link, the same one the BMS Meta app uses (device name "XDZN…"). '
+                      'Choose protocol "BMS Meta".',
                   LinkType.tcp:
                       'The battery\'s own WiFi (join its hotspot first, then use "Find battery on WiFi"), '
                           'or an RS485‑WiFi bridge (e.g. Elfin EW11) on its RS485 port at 9600 baud.',
@@ -143,6 +171,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (_c.bmsProtocol == BmsProtocol.pylontech)
                 Expanded(
                   child: DropdownButtonFormField<int>(
                     key: ValueKey('ver-$_editorRev'),
@@ -275,9 +304,9 @@ class _StatusDot extends StatelessWidget {
 }
 
 class _LinkEditor extends StatefulWidget {
-  const _LinkEditor({super.key, required this.config, required this.allowHid, required this.help, required this.onChanged});
+  const _LinkEditor({super.key, required this.config, required this.types, required this.help, required this.onChanged});
   final LinkConfig config;
-  final bool allowHid;
+  final List<LinkType> types;
   final Map<LinkType, String> help;
   final VoidCallback onChanged;
 
@@ -287,6 +316,20 @@ class _LinkEditor extends StatefulWidget {
 
 class _LinkEditorState extends State<_LinkEditor> {
   List<UsbDeviceInfo> _devices = const [];
+  List<BleDeviceInfo> _ble = const [];
+  bool _bleScanning = false;
+
+  Future<void> _scanBle() async {
+    setState(() => _bleScanning = true);
+    try {
+      final d = await BleDeviceInfo.scan();
+      if (mounted) setState(() => _ble = d);
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _bleScanning = false);
+    }
+  }
 
   LinkConfig get c => widget.config;
 
@@ -303,7 +346,8 @@ class _LinkEditorState extends State<_LinkEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final types = LinkType.values.where((t) => widget.allowHid || t != LinkType.usbHid).toList();
+    final types = widget.types;
+    if (!types.contains(c.type)) c.type = types.first;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DropdownButtonFormField<LinkType>(
         initialValue: c.type,
@@ -311,8 +355,12 @@ class _LinkEditorState extends State<_LinkEditor> {
         decoration: const InputDecoration(labelText: 'Connection', border: OutlineInputBorder()),
         items: [for (final t in types) DropdownMenuItem(value: t, child: Text(t.label))],
         onChanged: (v) {
-          setState(() => c.type = v!);
+          setState(() {
+            if (c.type != v) c.usbDevice = ''; // USB key / BLE address belong to one type
+            c.type = v!;
+          });
           if (v == LinkType.usbHid || v == LinkType.usbSerial) _refreshUsb();
+          if (v == LinkType.ble && _ble.isEmpty) _scanBle();
           widget.onChanged();
         },
       ),
@@ -337,6 +385,36 @@ class _LinkEditorState extends State<_LinkEditor> {
           Expanded(
             flex: 2,
             child: _NumberField(label: 'Port', value: c.port, onChanged: (v) => c.port = v),
+          ),
+        ]),
+      if (c.type == LinkType.ble)
+        Row(children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('ble-${_ble.length}'),
+              initialValue: _ble.any((d) => d.address == c.usbDevice) || c.usbDevice.isEmpty ? c.usbDevice : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Bluetooth device', border: OutlineInputBorder()),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('First BMS Meta battery found')),
+                if (c.usbDevice.isNotEmpty && !_ble.any((d) => d.address == c.usbDevice))
+                  DropdownMenuItem(value: c.usbDevice, child: Text(c.usbDevice)),
+                for (final d in _ble)
+                  DropdownMenuItem(
+                    value: d.address,
+                    child: Text('${d.likelyBms ? '🔋 ' : ''}${d.name.isEmpty ? d.address : d.name} (${d.rssi} dBm)',
+                        overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => c.usbDevice = v ?? '',
+            ),
+          ),
+          IconButton(
+            onPressed: _bleScanning ? null : _scanBle,
+            tooltip: 'Scan Bluetooth',
+            icon: _bleScanning
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.bluetooth_searching),
           ),
         ]),
       if (c.type == LinkType.usbSerial || c.type == LinkType.usbHid) ...[

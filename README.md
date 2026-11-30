@@ -75,6 +75,30 @@ has no internet.
 If the probe finds the module but not a known protocol, tap the copy icon and share the report. It
 contains exactly what the module answers, so support for it can be added.
 
+### Battery over Bluetooth (BMS Meta protocol)
+
+The battery's BMS speaks the protocol used by the **BMS Meta** app. The app was studied to make this
+interoperable. Marvel Manager talks to it directly over Bluetooth LE, with no cloud account:
+
+- Settings → Battery BMS (direct connection) → **BMS protocol: BMS Meta** → **Connection: Bluetooth**
+- Tap the Bluetooth icon to scan. The battery advertises as `XDZN…`.
+- The address is usually **1**.
+
+Protocol summary (`lib/protocol/xdbms.dart`):
+
+```
+frame : 7E | ver | addr | func | reg(2) | len(2) | data | CRC16 Modbus (hi,lo) | 0D
+read  : func 03, reg 140 = live data, 141 = status/MOSFETs, 146 = version/name/serial
+BLE   : service FFF0, notify FFF1, write FFF2, write "HiLink" to FFFA first
+```
+
+What BMS Meta does with WiFi: the battery's hotspot belongs to a Hi‑Link (HLK) WiFi module. It is
+used only to give the module your home WiFi credentials (`hlkATat+STASsid=…` on port 80). After
+that, BMS Meta sends the same frames **through the vendor's cloud** (Alibaba IoT / MQTT), not
+locally. Marvel Manager's WiFi probe still tries the frames on the module's local ports and uses the
+Hi‑Link discovery broadcast (`hlk_dd` → UDP 988), in case the module also exposes a local
+transparent port.
+
 ### Battery (Pylontech RS485 protocol, 9600 baud 8N1)
 
 The ML‑series BMS talks the Pylontech‑compatible protocol on its RS485 port. That is the same

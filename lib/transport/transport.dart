@@ -71,6 +71,35 @@ abstract class Transport {
   }
 }
 
+extension TransportFrames on Transport {
+  /// Writes [request] and waits until [extract] finds a complete frame in
+  /// the receive buffer (for binary protocols framed by length).
+  Future<Uint8List> transactWith(
+    Uint8List request,
+    ({Uint8List frame, int consumed})? Function(List<int> rx) extract, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    if (!isOpen) throw TransportException('Not connected');
+    discardInput();
+    await writeRaw(request);
+    final deadline = DateTime.now().add(timeout);
+    while (true) {
+      final r = extract(_rx);
+      if (r != null) {
+        _rx.removeRange(0, r.consumed);
+        return r.frame;
+      }
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) {
+        throw TransportException(_rx.isEmpty ? 'No reply (timeout)' : 'Incomplete reply (${_rx.length} bytes)');
+      }
+      _rxSignal = Completer<void>();
+      await _rxSignal!.future.timeout(left, onTimeout: () {});
+      _rxSignal = null;
+    }
+  }
+}
+
 /// Serialises access to a transport so polling and user commands never
 /// interleave on the wire.
 class Mutex {

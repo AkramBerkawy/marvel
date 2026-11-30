@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marvel_manager/main.dart';
 import 'package:marvel_manager/services/app_controller.dart';
+import 'package:marvel_manager/services/battery_service.dart';
 import 'package:marvel_manager/services/config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,6 +37,11 @@ void main() {
 
     final app = (await tester.runAsync(() async {
       final cfg = AppConfig.defaults()..batterySource = BatterySource.bms;
+      if (Platform.environment['PROTO'] == 'xd') {
+        cfg
+          ..bmsProtocol = BmsProtocol.xd
+          ..bmsAddress = 1;
+      }
       final c = AppController(cfg);
       await c.connectAll();
       for (var i = 0; i < 30; i++) {

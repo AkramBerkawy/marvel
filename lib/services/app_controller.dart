@@ -44,6 +44,7 @@ class AppController extends ChangeNotifier {
     final d = Duration(seconds: config.pollSeconds.clamp(2, 120));
     inverter.setPollInterval(d);
     battery.setPollInterval(d);
+    battery.protocol = config.bmsProtocol;
     battery.address = config.bmsAddress;
     battery.protocolVersion = config.bmsProtocolVersion;
     battery.capacityHintAh = config.batteryCapacityAh;

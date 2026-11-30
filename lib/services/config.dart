@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'battery_service.dart';
+
+import '../transport/ble_transport.dart';
 import '../transport/demo_transport.dart';
 import '../transport/tcp_transport.dart';
 import '../transport/transport.dart';
@@ -11,7 +14,8 @@ enum LinkType {
   demo('Demo (simulated)'),
   tcp('WiFi / LAN bridge (TCP)'),
   usbSerial('USB‑serial adapter (OTG)'),
-  usbHid('Inverter USB port (OTG)');
+  usbHid('Inverter USB port (OTG)'),
+  ble('Bluetooth (BMS Meta battery)');
 
   const LinkType(this.label);
   final String label;
@@ -38,6 +42,7 @@ class LinkConfig {
         LinkType.usbSerial =>
           UsbTransport(deviceKey: usbDevice, mode: UsbMode.serial, baudRate: baudRate),
         LinkType.usbHid => UsbTransport(deviceKey: usbDevice, mode: UsbMode.hid),
+        LinkType.ble => BleTransport(deviceAddress: usbDevice),
       };
 
   Map<String, dynamic> toJson() => {
@@ -59,7 +64,7 @@ class LinkConfig {
 
 enum BatterySource {
   inverter('From inverter only'),
-  bms('Battery BMS (RS485, Pylontech protocol)');
+  bms('Battery BMS (direct connection)');
 
   const BatterySource(this.label);
   final String label;
@@ -70,6 +75,7 @@ class AppConfig {
     required this.inverter,
     required this.battery,
     this.batterySource = BatterySource.inverter,
+    this.bmsProtocol = BmsProtocol.pylontech,
     this.bmsAddress = 2,
     this.bmsProtocolVersion = 0x20,
     this.pollSeconds = 5,
@@ -81,6 +87,7 @@ class AppConfig {
   LinkConfig inverter;
   LinkConfig battery;
   BatterySource batterySource;
+  BmsProtocol bmsProtocol;
   int bmsAddress;
   int bmsProtocolVersion;
   int pollSeconds;
@@ -106,6 +113,8 @@ class AppConfig {
         battery: LinkConfig.fromJson(j['battery'] as Map<String, dynamic>, defaultBaud: 9600),
         batterySource: BatterySource.values
             .firstWhere((s) => s.name == j['batterySource'], orElse: () => BatterySource.inverter),
+        bmsProtocol: BmsProtocol.values
+            .firstWhere((p) => p.name == j['bmsProtocol'], orElse: () => BmsProtocol.pylontech),
         bmsAddress: j['bmsAddress'] as int? ?? 2,
         bmsProtocolVersion: j['bmsProtocolVersion'] as int? ?? 0x20,
         pollSeconds: j['pollSeconds'] as int? ?? 5,
@@ -126,6 +135,7 @@ class AppConfig {
         'inverter': inverter.toJson(),
         'battery': battery.toJson(),
         'batterySource': batterySource.name,
+        'bmsProtocol': bmsProtocol.name,
         'bmsAddress': bmsAddress,
         'bmsProtocolVersion': bmsProtocolVersion,
         'pollSeconds': pollSeconds,

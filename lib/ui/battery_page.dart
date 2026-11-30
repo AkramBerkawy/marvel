@@ -45,7 +45,7 @@ class BatteryPage extends StatelessWidget {
                     trailing: TextButton(onPressed: app.connectBattery, child: const Text('Retry')),
                   ),
                 ),
-              if (bms.alarms != null && bms.alarms!.messages.isNotEmpty)
+              if (bms.alarmMessages.isNotEmpty)
                 Card(
                   margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   color: EnergyColors.solar.withValues(alpha: 0.14),
@@ -53,7 +53,7 @@ class BatteryPage extends StatelessWidget {
                     padding: const EdgeInsets.all(14),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       const Text('BMS alarms', style: TextStyle(fontWeight: FontWeight.w600)),
-                      for (final m in bms.alarms!.messages) Text('• $m'),
+                      for (final m in bms.alarmMessages) Text('• $m'),
                     ]),
                   ),
                 ),
@@ -98,7 +98,7 @@ class BatteryPage extends StatelessWidget {
                       style: t.textTheme.labelMedium?.copyWith(
                           color: a.cellDelta > 0.05 ? EnergyColors.danger : EnergyColors.battery,
                           fontWeight: FontWeight.w700)),
-                  child: _CellGrid(analog: a, alarms: bms.alarms),
+                  child: _CellGrid(analog: a, isAlarm: bms.cellAlarm),
                 ),
                 SectionCard(
                   title: 'Pack',
@@ -116,6 +116,22 @@ class BatteryPage extends StatelessWidget {
                     ],
                   ]),
                 ),
+                if (a.chargeMos != null || a.modeLabel != null || a.soh != null)
+                  SectionCard(
+                    title: 'BMS state',
+                    icon: Icons.toggle_on_outlined,
+                    child: MetricGrid([
+                      if (a.modeLabel != null) Metric('Mode', a.modeLabel!),
+                      if (a.chargeMos != null)
+                        Metric('Charge MOSFET', a.chargeMos! ? 'On' : 'Off',
+                            color: a.chargeMos! ? EnergyColors.battery : EnergyColors.danger),
+                      if (a.dischargeMos != null)
+                        Metric('Discharge MOSFET', a.dischargeMos! ? 'On' : 'Off',
+                            color: a.dischargeMos! ? EnergyColors.battery : EnergyColors.danger),
+                      if (a.soh != null) Metric('State of health', '${a.soh}', unit: '%'),
+                      if (a.designAh != null) Metric('Design capacity', a.designAh!.toStringAsFixed(0), unit: 'Ah'),
+                    ]),
+                  ),
                 if (bms.limits != null)
                   SectionCard(
                     title: 'BMS limits (sent to inverter)',
@@ -150,8 +166,8 @@ class BatteryPage extends StatelessWidget {
                   icon: Icons.cable,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text(
-                      'Connect the battery\'s RS485 port (Pylontech protocol, 9600 baud) through a USB‑RS485 '
-                      'adapter or an RS485‑WiFi bridge to see every cell voltage, temperatures, cycles and BMS limits.',
+                      'Connect the battery directly to see every cell voltage, temperatures and cycles: over Bluetooth '
+                      '(protocol "BMS Meta"), or through its RS485 port with a USB‑RS485 adapter or RS485‑WiFi bridge.',
                     ),
                     const SizedBox(height: 8),
                     Align(
@@ -166,9 +182,9 @@ class BatteryPage extends StatelessWidget {
 }
 
 class _CellGrid extends StatelessWidget {
-  const _CellGrid({required this.analog, required this.alarms});
+  const _CellGrid({required this.analog, required this.isAlarm});
   final BmsAnalog analog;
-  final BmsAlarms? alarms;
+  final bool Function(int cell) isAlarm;
 
   @override
   Widget build(BuildContext context) {
@@ -183,8 +199,7 @@ class _CellGrid extends StatelessWidget {
             final v = cells[i];
             final isMax = v == analog.maxCell && analog.cellDelta > 0;
             final isMin = v == analog.minCell && analog.cellDelta > 0;
-            final alarm = alarms != null && i < alarms!.cellAlarms.length &&
-                alarms!.cellAlarms[i] != AlarmLevel.normal;
+            final alarm = isAlarm(i);
             final color = alarm
                 ? EnergyColors.danger
                 : isMax

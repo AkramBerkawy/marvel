@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../protocol/pylontech.dart';
+import '../protocol/xdbms.dart';
 
 /// Ports used by common WiFi↔serial modules and battery data loggers.
 const probePorts = [
@@ -15,9 +16,10 @@ const probePorts = [
 ];
 
 /// Default AP addresses of common modules, used when no gateway is known.
-const fallbackHosts = ['10.10.100.254', '192.168.4.1', '192.168.10.1', '11.11.11.254'];
+/// 192.168.16.254 is the Hi‑Link (HLK) module default used by BMS Meta batteries.
+const fallbackHosts = ['192.168.16.254', '10.10.100.254', '192.168.4.1', '192.168.10.1', '11.11.11.254'];
 
-enum ProbeKind { pylontech, solarman, modbusTcp, web, unknownData, silent }
+enum ProbeKind { xd, pylontech, solarman, modbusTcp, web, unknownData, silent }
 
 class ProbeResult {
   ProbeResult(this.host, this.port, this.kind, this.summary, {this.raw, this.bmsAddress, this.protocolVersion});
@@ -29,9 +31,10 @@ class ProbeResult {
   final int? bmsAddress;
   final int? protocolVersion;
 
-  bool get usable => kind == ProbeKind.pylontech;
+  bool get usable => kind == ProbeKind.pylontech || kind == ProbeKind.xd;
 
   String get title => switch (kind) {
+        ProbeKind.xd => 'Battery BMS found (BMS Meta protocol)',
         ProbeKind.pylontech => 'Battery BMS found (Pylontech protocol)',
         ProbeKind.solarman => 'Solarman‑type data logger',
         ProbeKind.modbusTcp => 'Modbus TCP device',
@@ -140,14 +143,42 @@ class WifiProbe {
             'Sends Solarman V5 frames – needs the logger serial number.', raw: unsolicited);
       }
 
-      if (port == 80 || port == 8080) {
+      if (port == 80) {
         return await _http(c, host, port);
       }
 
-      // 2) Pylontech request (common addresses / versions).
       List<int> lastReply = unsolicited;
+
+      // 2) BMS Meta "XD" protocol (binary, CRC-checked).
+      for (final (ver, adr) in const [(1, 1), (0, 1), (1, 0), (0, 0)]) {
+        if (c == null || c.closed) {
+          c = await _connect(host, port);
+          if (c == null) break;
+        }
+        c.send(buildXdRead(version: ver, address: adr, register: XdReg.live));
+        final reply = await c.collect(const Duration(milliseconds: 1300), done: (b) => extractXdFrame(b) != null);
+        if (reply.isEmpty) continue;
+        lastReply = reply;
+        try {
+          final f = decodeXdFrame(reply);
+          final live = XdLive.parse(f.data);
+          return ProbeResult(
+            host, port, ProbeKind.xd,
+            'Address $adr, generation $ver: ${live.voltage.toStringAsFixed(2)} V, '
+            '${live.current.toStringAsFixed(1)} A, SOC ${live.soc} %, ${live.cellVoltages.length} cells',
+            raw: reply, bmsAddress: adr, protocolVersion: ver,
+          );
+        } on Object catch (e) {
+          if (extractXdFrame(reply) != null) {
+            return ProbeResult(host, port, ProbeKind.unknownData,
+                'BMS Meta‑style reply that could not be decoded ($e)', raw: reply);
+          }
+        }
+      }
+
+      // 3) Pylontech request (common addresses / versions).
       for (final (ver, adr) in const [(0x20, 2), (0x20, 1), (0x25, 2), (0x20, 0), (0x25, 1)]) {
-        if (c!.closed) {
+        if (c == null || c.closed) {
           c = await _connect(host, port);
           if (c == null) break;
         }
@@ -181,7 +212,7 @@ class WifiProbe {
         }
       }
 
-      // 3) Modbus TCP: read 10 holding registers from unit 1.
+      // 4) Modbus TCP: read 10 holding registers from unit 1.
       if (c == null || c.closed) c = await _connect(host, port);
       if (c != null) {
         c.send(const [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x0A]);
@@ -195,6 +226,10 @@ class WifiProbe {
       }
 
       if (lastReply.isNotEmpty) {
+        if (port == 8080 && printable(lastReply).contains('HTTP/')) {
+          return ProbeResult(host, port, ProbeKind.web,
+              'Web interface (open http://$host:$port in a browser)', raw: lastReply);
+        }
         return ProbeResult(host, port, ProbeKind.unknownData, printable(lastReply), raw: lastReply);
       }
       return ProbeResult(host, port, ProbeKind.silent,
@@ -225,6 +260,40 @@ class WifiProbe {
     return ProbeResult(host, port, ProbeKind.web,
         parts.isEmpty ? 'Web interface (open http://$host${port == 80 ? '' : ':$port'} in a browser)' : parts.join(', '),
         raw: Uint8List.fromList(r.take(160).toList()));
+  }
+
+  /// Hi‑Link module discovery used by BMS Meta: broadcast "hlk_dd" to UDP
+  /// port 988; modules answer with a text containing their IP. Returns
+  /// (ip, reply text) pairs.
+  static Future<List<(String, String)>> discoverHiLink({String? gateway, Duration wait = const Duration(seconds: 2)}) async {
+    final out = <(String, String)>[];
+    RawDatagramSocket? sock;
+    try {
+      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      sock.broadcastEnabled = true;
+      final msg = ascii.encode('hlk_dd');
+      for (final t in {'255.255.255.255', ?gateway}) {
+        try {
+          sock.send(msg, InternetAddress(t), 988);
+        } catch (_) {}
+      }
+      final end = DateTime.now().add(wait);
+      await for (final ev in sock.timeout(wait, onTimeout: (s) => s.close())) {
+        if (ev == RawSocketEvent.read) {
+          final d = sock.receive();
+          if (d != null) {
+            final text = latin1.decode(d.data, allowInvalid: true);
+            if (!out.any((e) => e.$1 == d.address.address)) out.add((d.address.address, text));
+          }
+        }
+        if (DateTime.now().isAfter(end)) break;
+      }
+    } catch (_) {
+      // no network / broadcast not allowed
+    } finally {
+      sock?.close();
+    }
+    return out;
   }
 
   static bool _isSolarman(List<int> b) => b.length >= 11 && b[0] == 0xA5 && b.last == 0x15;
