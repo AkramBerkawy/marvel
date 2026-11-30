@@ -58,6 +58,23 @@ void main() {
     await server.close();
   });
 
+  test('probe identifies an Axpert inverter (PI30) behind a TCP port', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((client) {
+      final inv = DemoTransport(bms: false);
+      inv.open().then((_) {
+        client.listen((data) async {
+          if (data.isEmpty || data[0] != 0x51) return; // only ASCII "Q..." commands
+          client.add(await inv.transact(Uint8List.fromList(data), startByte: 0x28));
+        });
+      });
+    });
+    final r = await WifiProbe().probe('127.0.0.1', server.port);
+    expect(r!.kind, ProbeKind.inverter);
+    expect(r.summary, contains('PI30'));
+    await server.close();
+  });
+
   test('probe reports a silent port and a closed port', () async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((_) {});

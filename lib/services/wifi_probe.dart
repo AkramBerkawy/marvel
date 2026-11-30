@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../protocol/pylontech.dart';
+import '../protocol/pi30.dart';
 import '../protocol/xdbms.dart';
 
 /// Ports used by common WiFi↔serial modules and battery data loggers.
@@ -19,7 +20,7 @@ const probePorts = [
 /// 192.168.16.254 is the Hi‑Link (HLK) module default used by BMS Meta batteries.
 const fallbackHosts = ['192.168.16.254', '10.10.100.254', '192.168.4.1', '192.168.10.1', '11.11.11.254'];
 
-enum ProbeKind { xd, pylontech, solarman, modbusTcp, web, unknownData, silent }
+enum ProbeKind { inverter, xd, pylontech, solarman, modbusTcp, web, unknownData, silent }
 
 class ProbeResult {
   ProbeResult(this.host, this.port, this.kind, this.summary, {this.raw, this.bmsAddress, this.protocolVersion});
@@ -31,9 +32,11 @@ class ProbeResult {
   final int? bmsAddress;
   final int? protocolVersion;
 
-  bool get usable => kind == ProbeKind.pylontech || kind == ProbeKind.xd;
+  bool get usable => isInverter || kind == ProbeKind.pylontech || kind == ProbeKind.xd;
+  bool get isInverter => kind == ProbeKind.inverter;
 
   String get title => switch (kind) {
+        ProbeKind.inverter => 'Inverter found (Axpert PI30 protocol)',
         ProbeKind.xd => 'Battery BMS found (BMS Meta protocol)',
         ProbeKind.pylontech => 'Battery BMS found (Pylontech protocol)',
         ProbeKind.solarman => 'Solarman‑type data logger',
@@ -149,7 +152,30 @@ class WifiProbe {
 
       List<int> lastReply = unsolicited;
 
-      // 2) BMS Meta "XD" protocol (binary, CRC-checked).
+      // 2) Axpert inverter (PI30): "QPI" -> "(PI30".
+      for (final cmd in const ['QPI', 'QPIGS']) {
+        if (c == null || c.closed) {
+          c = await _connect(host, port);
+          if (c == null) break;
+        }
+        c.send(buildPi30Frame(cmd));
+        final reply = await c.collect(const Duration(milliseconds: 1500),
+            done: (b) => b.contains(0x28) && b.lastIndexOf(0x0D) > b.indexOf(0x28));
+        if (reply.isEmpty) continue;
+        lastReply = reply;
+        try {
+          final text = decodePi30Reply(reply, verifyCrc: false);
+          return ProbeResult(host, port, ProbeKind.inverter,
+              cmd == 'QPI' ? 'Protocol $text' : 'Live data: ${text.length > 60 ? '${text.substring(0, 60)}…' : text}',
+              raw: reply);
+        } on Object catch (_) {
+          if (printable(reply).contains('NAK')) {
+            return ProbeResult(host, port, ProbeKind.inverter, 'Answers PI30 commands (NAK to $cmd)', raw: reply);
+          }
+        }
+      }
+
+      // 3) BMS Meta "XD" protocol (binary, CRC-checked).
       for (final (ver, adr) in const [(1, 1), (0, 1), (1, 0), (0, 0)]) {
         if (c == null || c.closed) {
           c = await _connect(host, port);
@@ -176,7 +202,7 @@ class WifiProbe {
         }
       }
 
-      // 3) Pylontech request (common addresses / versions).
+      // 4) Pylontech request (common addresses / versions).
       for (final (ver, adr) in const [(0x20, 2), (0x20, 1), (0x25, 2), (0x20, 0), (0x25, 1)]) {
         if (c == null || c.closed) {
           c = await _connect(host, port);
@@ -212,7 +238,7 @@ class WifiProbe {
         }
       }
 
-      // 4) Modbus TCP: read 10 holding registers from unit 1.
+      // 5) Modbus TCP: read 10 holding registers from unit 1.
       if (c == null || c.closed) c = await _connect(host, port);
       if (c != null) {
         c.send(const [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x0A]);

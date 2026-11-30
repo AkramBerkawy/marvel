@@ -7,8 +7,11 @@ import 'widgets.dart';
 
 /// What the user picked on the probe page.
 class ProbeSelection {
-  ProbeSelection(this.host, this.port, {this.bmsAddress, this.protocolVersion, this.xd = false});
+  ProbeSelection(this.host, this.port, {this.bmsAddress, this.protocolVersion, this.xd = false, this.inverter = false});
   final String host;
+
+  /// True when an Axpert inverter (PI30) answered.
+  final bool inverter;
   final int port;
   final int? bmsAddress;
   final int? protocolVersion;
@@ -110,7 +113,7 @@ class _WifiProbePageState extends State<WifiProbePage> {
     final w = _wifi;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Find battery on WiFi'),
+        title: const Text('Find devices on WiFi'),
         actions: [
           if (_done)
             IconButton(
@@ -133,8 +136,8 @@ class _WifiProbePageState extends State<WifiProbePage> {
             label: const Text('WiFi settings'),
           ),
           child: Text(
-            '1. Open Android WiFi settings and join the network the battery broadcasts '
-            '(the password is usually in the battery manual or on its label).\n'
+            '1. Open Android WiFi settings and join the device\'s network. The Axpert VM III Twin '
+            'inverter broadcasts one named after its WiFi module PN number (default password 12345678).\n'
             '2. If Android warns "no internet", choose to stay connected.\n'
             '3. Come back here and tap Scan. The app checks the common ports of WiFi‑serial modules '
             'and tells you what answers.',
@@ -243,9 +246,12 @@ class _ResultCard extends StatelessWidget {
                   onPressed: () => Navigator.pop(
                     context,
                     ProbeSelection(r.host, r.port,
-                        bmsAddress: r.bmsAddress, protocolVersion: r.protocolVersion, xd: r.kind == ProbeKind.xd),
+                        bmsAddress: r.bmsAddress,
+                        protocolVersion: r.protocolVersion,
+                        xd: r.kind == ProbeKind.xd,
+                        inverter: r.isInverter),
                   ),
-                  child: const Text('Use for battery'),
+                  child: Text(r.isInverter ? 'Use for inverter' : 'Use for battery'),
                 )
               : TextButton(
                   onPressed: () => Navigator.pop(context, ProbeSelection(r.host, r.port)),

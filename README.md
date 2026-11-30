@@ -57,6 +57,18 @@ The inverter and the battery are configured separately in **Settings**.
 > Never connect the RS232 port straight to an ESP32 or Arduino UART. It needs a proper RS232 level
 > shifter.
 
+### Which device has WiFi or Bluetooth? (from Marvel's documentation)
+
+| Device | Wireless | Wired |
+|---|---|---|
+| **Axpert VM III Twin** inverter | **Built‑in WiFi**. It broadcasts a hotspot named after the WiFi module's PN number (default password `12345678`) for the WatchPower app, with a range of about 6–7 m. | USB, RS232, RS485/CAN (BMS port) |
+| **ML200‑25.6‑W01** battery | **None listed.** Marvel lists only RS232, RS485 and CAN terminals. Bluetooth is advertised for other variants (W07 "with screen and Bluetooth", S, II, and the ML314 W01 with an LCD). | RS232, RS485, CAN |
+
+So a hotspot near the system is most likely the **inverter's**. Join it and use **Settings → Find
+inverter on WiFi**; the probe now also tries the inverter's PI30 protocol on every open port. If
+the battery's RS485/CAN cable goes to the inverter's BMS port, its SOC, voltage and current already
+appear through the inverter (battery source "From inverter only").
+
 ### Battery over its own WiFi (BMS Meta hotspot)
 
 The ML200 can broadcast its own WiFi network (the one the **BMS Meta** app uses). To try it
