@@ -49,14 +49,29 @@ class _EybondDiagPageState extends State<EybondDiagPage> {
     try {
       await t.open();
       _add('Connected. Asking the inverter…');
-      for (final cmd in const ['QPI', 'QID', 'QMOD', 'QPIGS']) {
-        try {
-          final raw = await t.transact(buildPi30Frame(cmd), startByte: 0x28, timeout: const Duration(seconds: 6));
-          final text = decodePi30Reply(raw, verifyCrc: false);
-          _add('$cmd → $text');
-          ok = true;
-        } catch (e) {
-          _add('$cmd → failed: $e');
+      for (final (addr, hb) in const [(0xFF, true), (0x01, true), (0xFF, false)]) {
+        if (!hb && t.connectionCount < 2) break; // only needed if the module keeps hanging up
+        t.devaddr = addr;
+        t.heartbeatOnConnect = hb;
+        _add('— trying device address 0x${addr.toRadixString(16).toUpperCase()}'
+            '${hb ? '' : ', without sending a heartbeat on connect'}');
+        for (final cmd in const ['QPI', 'QID', 'QMOD', 'QPIGS']) {
+          try {
+            final raw = await t.transact(buildPi30Frame(cmd), startByte: 0x28, timeout: const Duration(seconds: 8));
+            final text = decodePi30Reply(raw, verifyCrc: false);
+            _add('$cmd → $text');
+            ok = true;
+          } catch (e) {
+            _add('$cmd → failed: $e');
+          }
+        }
+        if (ok) {
+          if (widget.app.config.inverter.eybondAddr != addr) {
+            widget.app.config.inverter.eybondAddr = addr;
+            await widget.app.saveConfig(widget.app.config);
+            _add('Saved device address 0x${addr.toRadixString(16).toUpperCase()} for the app');
+          }
+          break;
         }
       }
     } on TransportException catch (e) {

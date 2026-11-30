@@ -41,7 +41,7 @@ class LinkConfig {
   Transport createTransport({required bool bms}) => switch (type) {
         LinkType.demo => DemoTransport(bms: bms),
         LinkType.tcp => TcpTransport(host, port),
-        LinkType.eybond => EybondTransport(moduleHost: eybondHost),
+        LinkType.eybond => EybondTransport(moduleHost: eybondHost, devaddr: eybondAddr),
         LinkType.usbSerial =>
           UsbTransport(deviceKey: usbDevice, mode: UsbMode.serial, baudRate: baudRate),
         LinkType.usbHid => UsbTransport(deviceKey: usbDevice, mode: UsbMode.hid),
@@ -51,8 +51,12 @@ class LinkConfig {
   /// The inverter WiFi module's IP; empty = the WiFi gateway (on its hotspot).
   String eybondHost = '';
 
+  /// RS485 address the module forwards to (0xFF works on most units).
+  int eybondAddr = 0xFF;
+
   Map<String, dynamic> toJson() => {
         'eybondHost': eybondHost,
+        'eybondAddr': eybondAddr,
         'type': type.name,
         'host': host,
         'port': port,
@@ -66,7 +70,9 @@ class LinkConfig {
         port: j['port'] as int? ?? 8899,
         usbDevice: j['usbDevice'] as String? ?? '',
         baudRate: j['baudRate'] as int? ?? defaultBaud,
-      )..eybondHost = j['eybondHost'] as String? ?? '';
+      )
+        ..eybondHost = j['eybondHost'] as String? ?? ''
+        ..eybondAddr = j['eybondAddr'] as int? ?? 0xFF;
 }
 
 enum BatterySource {
