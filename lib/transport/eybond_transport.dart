@@ -63,7 +63,19 @@ List<({int tid, int fc, Uint8List payload})> takeEybondFrames(List<int> buf) {
 
 class EybondTransport extends Transport {
   /// [moduleHost] empty = the WiFi gateway (phone joined the module's hotspot).
-  EybondTransport({this.moduleHost = '', this.devaddr = 0xFF, this.connectTimeout = const Duration(seconds: 75)});
+  EybondTransport({
+    this.moduleHost = '',
+    this.devaddr = 0xFF,
+    this.connectTimeout = const Duration(seconds: 75),
+    this.log,
+  });
+
+  /// Optional step-by-step diagnostics.
+  final void Function(String message)? log;
+
+  /// UDP replies from the module (expected "rsp>server=1;").
+  final List<String> udpReplies = [];
+  void _log(String m) => log?.call(m);
 
   final String moduleHost;
   final int devaddr;
@@ -89,19 +101,24 @@ class EybondTransport extends Transport {
   @override
   Future<void> open() async {
     final wifi = await WifiInfo.bind();
+    _log('WiFi: bound=${wifi.bound}, phone IP=${wifi.ip ?? '?'}, gateway=${wifi.gateway ?? '?'}, internet=${wifi.internet}');
     final host = moduleHost.isNotEmpty ? moduleHost : (wifi.gateway ?? '');
     final myIp = wifi.ip ?? await _guessLocalIp(host);
+    _log('Module address: ${host.isEmpty ? '(unknown)' : host}, announcing phone IP: ${myIp ?? '(unknown)'}');
     if (host.isEmpty || myIp == null) {
       throw TransportException('Join the inverter\'s WiFi (E5000…) first');
     }
     try {
       _server = await ServerSocket.bind(InternetAddress.anyIPv4, eybondTcpPort, shared: true);
+      _log('Listening on TCP $eybondTcpPort');
     } on SocketException catch (e) {
+      _log('Cannot listen on TCP $eybondTcpPort: ${e.message}');
       throw TransportException('Cannot listen on port $eybondTcpPort: ${e.message}');
     }
 
     final connected = Completer<Socket>();
     final sub = _server!.listen((s) {
+      _log('Incoming TCP connection from ${s.remoteAddress.address}:${s.remotePort}');
       if (!connected.isCompleted) {
         connected.complete(s);
       } else {
@@ -118,12 +135,26 @@ class EybondTransport extends Transport {
     try {
       udp = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       udp.broadcastEnabled = true;
+      udp.listen((ev) {
+        if (ev != RawSocketEvent.read) return;
+        final d = udp!.receive();
+        if (d == null) return;
+        final text = latin1.decode(d.data, allowInvalid: true).trim();
+        udpReplies.add('${d.address.address}: $text');
+        _log('UDP reply from ${d.address.address}: "$text"');
+      });
+      var rounds = 0;
       void announce() {
+        rounds++;
         for (final t in targets) {
           try {
-            udp!.send(msg, InternetAddress(t), eybondUdpPort);
-          } catch (_) {}
+            final n = udp!.send(msg, InternetAddress(t), eybondUdpPort);
+            if (rounds <= 1) _log('Sent "${ascii.decode(msg)}" to $t:$eybondUdpPort (${n > 0 ? 'ok' : 'not sent'})');
+          } catch (e) {
+            if (rounds <= 1) _log('Send to $t failed: $e');
+          }
         }
+        if (rounds % 5 == 0) _log('Still waiting for the module to connect (${rounds * 3}s)…');
       }
 
       announce();
@@ -132,6 +163,9 @@ class EybondTransport extends Transport {
       s.setOption(SocketOption.tcpNoDelay, true);
       _socket = s;
     } on TimeoutException {
+      _log(udpReplies.isEmpty
+          ? 'No UDP reply and no connection: the module did not hear or ignored the announcement.'
+          : 'Module replied over UDP but never connected over TCP.');
       await sub.cancel();
       await _server?.close();
       _server = null;
@@ -159,10 +193,12 @@ class EybondTransport extends Transport {
   void _onData(Uint8List data) {
     _buf.addAll(data);
     for (final f in takeEybondFrames(_buf)) {
+      _log('Received frame fc=${f.fc}, ${f.payload.length} bytes');
       if (f.fc == 1) {
         // PN = leading printable run (14–18 chars depending on module).
         final s = latin1.decode(f.payload.take(20).takeWhile((c) => c >= 0x20 && c < 0x7F).toList()).trim();
         if (s.isNotEmpty) pn = s;
+        _log('Heartbeat reply, module PN: ${s.isEmpty ? '?' : s}');
       } else if (f.fc == 4 && f.payload.isNotEmpty) {
         // Forwarded inverter reply "(....<crc>[CR]" – make sure it ends in CR
         // so the PI30 reader sees a complete frame.

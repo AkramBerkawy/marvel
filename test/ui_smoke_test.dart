@@ -31,6 +31,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Cells (8S)'), findsOneWidget);
 
+    // Regression: the inverter must offer the built-in WiFi (EyBond) link.
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Demo (simulated)').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Inverter built‑in WiFi (SmartESS / WatchPower)'), findsWidgets);
+    await tester.tap(find.text('Inverter built‑in WiFi (SmartESS / WatchPower)').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Test inverter WiFi'), findsOneWidget);
+
     await tester.runAsync(app.disconnectAll);
     app.dispose();
   });

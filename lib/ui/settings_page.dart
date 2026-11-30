@@ -5,6 +5,7 @@ import '../services/config.dart';
 import '../transport/ble_transport.dart';
 import '../services/device_service.dart';
 import '../transport/usb_transport.dart';
+import 'eybond_diag_page.dart';
 import 'widgets.dart';
 import 'wifi_probe_page.dart';
 
@@ -113,14 +114,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   config: _c.inverter,
                   types: const [
                     LinkType.demo,
+                    LinkType.eybond,
                     LinkType.tcp,
                     LinkType.usbSerial,
                     LinkType.usbHid,
                   ],
                   help: const {
+                    LinkType.eybond:
+                        'Join the inverter\'s WiFi first (network "E5000…", password 12345678), then Save & connect '
+                        'or "Test inverter WiFi". The module dials back to the phone; this can take up to a minute. '
+                        'If the module is on your home WiFi, join that and enter the module\'s IP.',
                     LinkType.tcp:
-                        'The inverter\'s built‑in WiFi (join its hotspot, then "Find inverter on WiFi" below), '
-                        'or a WiFi‑RS232 bridge (e.g. Elfin EW11) on its RS232 port at 2400 baud 8N1.',
+                        'A WiFi‑RS232 bridge (e.g. Elfin EW11) on the inverter RS232 port at 2400 baud 8N1, TCP server mode.',
                     LinkType.usbSerial: 'USB‑RS232 adapter (CH340/CP2102/FTDI/PL2303) + OTG cable into the inverter RS232 (RJ45) port.',
                     LinkType.usbHid: 'USB OTG cable from the phone directly to the inverter\'s USB‑B port.',
                     LinkType.demo: 'Simulated inverter – no hardware needed.',
@@ -128,11 +133,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: () => setState(() {}),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _findOnWifi,
-                  icon: const Icon(Icons.wifi_find),
-                  label: const Text('Find inverter on WiFi'),
-                ),
+                if (_c.inverter.type == LinkType.eybond)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      // Use the module IP typed in the form, even if not saved yet.
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => EybondDiagPage(app: app, moduleHost: _c.inverter.eybondHost),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.troubleshoot),
+                    label: const Text('Test inverter WiFi'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: _findOnWifi,
+                    icon: const Icon(Icons.wifi_find),
+                    label: const Text('Find inverter on WiFi'),
+                  ),
               ],
             ),
           ),
