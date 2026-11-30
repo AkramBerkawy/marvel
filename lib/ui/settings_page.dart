@@ -484,6 +484,16 @@ class _LinkEditorState extends State<_LinkEditor> {
             ),
           ),
         const SizedBox(height: 8),
+        if (c.type == LinkType.eybond)
+          TextFormField(
+            initialValue: c.eybondHost,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Module IP (blank = automatic)',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (s) => c.eybondHost = s.trim(),
+          ),
         if (c.type == LinkType.tcp)
           Row(
             children: [

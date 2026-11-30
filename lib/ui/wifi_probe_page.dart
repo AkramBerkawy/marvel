@@ -136,8 +136,10 @@ class _WifiProbePageState extends State<WifiProbePage> {
             label: const Text('WiFi settings'),
           ),
           child: Text(
-            '1. Open Android WiFi settings and join the device\'s network. The Axpert VM III Twin '
-            'inverter broadcasts one named after its WiFi module PN number (default password 12345678).\n'
+            'Tip: a network named "E5000…" is the inverter\'s built‑in EyBond WiFi module. It does not '
+            'accept connections; it dials back to the phone. For it, go back and choose the connection '
+            '"Inverter built‑in WiFi" instead of scanning here.\n\n'
+            '1. Open Android WiFi settings and join the device\'s network.\n'
             '2. If Android warns "no internet", choose to stay connected.\n'
             '3. Come back here and tap Scan. The app checks the common ports of WiFi‑serial modules '
             'and tells you what answers.',

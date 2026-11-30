@@ -64,7 +64,25 @@ The inverter and the battery are configured separately in **Settings**.
 | **Axpert VM III Twin** inverter | **Built‑in WiFi**. It broadcasts a hotspot named after the WiFi module's PN number (default password `12345678`) for the WatchPower app, with a range of about 6–7 m. | USB, RS232, RS485/CAN (BMS port) |
 | **ML200‑25.6‑W01** battery | **None listed.** Marvel lists only RS232, RS485 and CAN terminals. Bluetooth is advertised for other variants (W07 "with screen and Bluetooth", S, II, and the ML314 W01 with an LCD). | RS232, RS485, CAN |
 
-So a hotspot near the system is most likely the **inverter's**. Join it and use **Settings → Find
+So a hotspot near the system is most likely the **inverter's**. A network named like
+`E50000253598707553` is the inverter's built‑in **EyBond** WiFi module, the one SmartESS and
+WatchPower use.
+
+#### Inverter built‑in WiFi (EyBond module)
+
+The module doesn't listen for connections; it dials **out** to a server. Marvel Manager does what
+SmartESS does in local mode:
+
+1. Join the `E5000…` network (password `12345678`).
+2. Settings → Inverter → Connection **Inverter built‑in WiFi** → Save & connect.
+3. The app listens on TCP **8899** and announces `set>server=<phone IP>:8899;` on UDP **58899**.
+   The module connects back, usually within a minute.
+4. PI30 commands travel inside the EyBond frame `[tid:2][devcode:2][len‑6:2][devaddr:1][fc:1]`
+   (fc 1 = heartbeat, fc 4 = forward to inverter).
+
+The redirect is temporary: when the app stops announcing, the module goes back to the cloud.
+Based on the community implementation
+[arasuludag/tommatech-local-pi30](https://github.com/arasuludag/tommatech-local-pi30). Join it and use **Settings → Find
 inverter on WiFi**; the probe now also tries the inverter's PI30 protocol on every open port. If
 the battery's RS485/CAN cable goes to the inverter's BMS port, its SOC, voltage and current already
 appear through the inverter (battery source "From inverter only").

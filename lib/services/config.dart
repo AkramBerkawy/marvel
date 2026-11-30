@@ -6,12 +6,14 @@ import 'battery_service.dart';
 
 import '../transport/ble_transport.dart';
 import '../transport/demo_transport.dart';
+import '../transport/eybond_transport.dart';
 import '../transport/tcp_transport.dart';
 import '../transport/transport.dart';
 import '../transport/usb_transport.dart';
 
 enum LinkType {
   demo('Demo (simulated)'),
+  eybond('Inverter built‑in WiFi (SmartESS / WatchPower)'),
   tcp('WiFi / LAN bridge (TCP)'),
   usbSerial('USB‑serial adapter (OTG)'),
   usbHid('Inverter USB port (OTG)'),
@@ -39,13 +41,18 @@ class LinkConfig {
   Transport createTransport({required bool bms}) => switch (type) {
         LinkType.demo => DemoTransport(bms: bms),
         LinkType.tcp => TcpTransport(host, port),
+        LinkType.eybond => EybondTransport(moduleHost: eybondHost),
         LinkType.usbSerial =>
           UsbTransport(deviceKey: usbDevice, mode: UsbMode.serial, baudRate: baudRate),
         LinkType.usbHid => UsbTransport(deviceKey: usbDevice, mode: UsbMode.hid),
         LinkType.ble => BleTransport(deviceAddress: usbDevice),
       };
 
+  /// The inverter WiFi module's IP; empty = the WiFi gateway (on its hotspot).
+  String eybondHost = '';
+
   Map<String, dynamic> toJson() => {
+        'eybondHost': eybondHost,
         'type': type.name,
         'host': host,
         'port': port,
@@ -59,7 +66,7 @@ class LinkConfig {
         port: j['port'] as int? ?? 8899,
         usbDevice: j['usbDevice'] as String? ?? '',
         baudRate: j['baudRate'] as int? ?? defaultBaud,
-      );
+      )..eybondHost = j['eybondHost'] as String? ?? '';
 }
 
 enum BatterySource {

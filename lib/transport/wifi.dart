@@ -24,6 +24,8 @@ class WifiInfo {
       return WifiInfo(bound: false);
     } on PlatformException {
       return WifiInfo(bound: false);
+    } catch (_) {
+      return WifiInfo(bound: false); // no platform (tests / desktop)
     }
   }
 
