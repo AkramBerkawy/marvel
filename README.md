@@ -150,6 +150,20 @@ appears. If your firmware expects protocol version 3.5, change *Protocol ver.* t
 > Most phones have one USB port. To use USB for both devices at once you need an OTG hub, or put
 > one device on a WiFi bridge. Two WiFi bridges is the most convenient setup.
 
+## Laptop probe (Windows / macOS / Linux)
+
+`tools/marvel_probe.py` is a standard‑library Python tool for testing the inverter's WiFi module from
+a laptop joined to its `E5000…` network:
+
+```
+py tools\marvel_probe.py scan      # full TCP port scan + UDP probes of 192.168.88.88
+py tools\marvel_probe.py eybond    # EyBond connect-back test in 5 variants
+py tools\marvel_probe.py listen    # announce, then record whatever the module sends
+```
+
+On Windows, allow Python on **Public** networks when the firewall asks. Each run saves a
+`marvel_probe_*.log` file next to the script.
+
 ## Building
 
 ```bash
