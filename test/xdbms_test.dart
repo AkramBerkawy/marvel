@@ -82,6 +82,28 @@ void main() {
     expect(st.messages, ['Cell 2 alarm (code 1)']);
   });
 
+  test('current decimal flag and status registers (community spec)', () {
+    expect(xdCurrent(0x8000 | 0x4000 | 125), closeTo(-12.5, 1e-9));
+    expect(xdCurrent(0x0000 | 12), 12); // no decimal flag: whole amps
+    expect(xdCurrent(0x8000 | 7), -7);
+    // 1 cell, 2 temps, then: chgCur, volt, disCur, mode, st1, st2, st3, rsv, st5, rsv, rsv, warn1, warn2
+    final st = XdStatus.parse(Uint8List.fromList([1, 0, 2, 0, 0, 0, 0, 0, 2, 0x10, 0x01, 0x06, 0, 0x02, 0, 0, 0x01, 0]));
+    expect(st.mode, XdMode.discharging);
+    expect(st.chargeMos, isTrue);
+    expect(st.messages, containsAll([
+      'Charge MOSFET fault',
+      'Charge over‑current protection',
+      'Charge high‑temperature protection',
+      'Cell over‑charge (warning)',
+    ]));
+  });
+
+  test('accepts the alternative 0x1E header', () {
+    final req = buildXdRead(version: 0, address: 1, register: 140, head: 0x1E);
+    expect(req.first, 0x1E);
+    expect(extractXdFrame([0x55, ...req]), isNotNull);
+  });
+
   test('battery service reads the simulated XD battery', () async {
     final b = BatteryService()
       ..protocol = BmsProtocol.xd

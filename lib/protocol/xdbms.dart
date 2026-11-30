@@ -13,6 +13,9 @@
 //   v00 read : 7E 00 addr 03 reg 0000 CRC 0D
 //   v01 read : 7E 01 addr 03 reg 0000 <tail> CRC 0D
 //
+// Independently documented (MIT) by the community from the Wattcycle app,
+// same OEM "XDZN" (小电智能): https://github.com/qume/wattcycle_ble
+//
 // Transport: BLE service FFF0 (notify FFF1, write FFF2; write "HiLink" to
 // FFFA first), the same frames through the vendor cloud for WiFi, and
 // possibly the Hi‑Link WiFi module's transparent TCP port.
@@ -55,7 +58,7 @@ Uint8List _hex(String s) {
 String _h(int v, int bytes) => v.toRadixString(16).toUpperCase().padLeft(bytes * 2, '0');
 
 /// Builds a read request exactly as BMS Meta does.
-Uint8List buildXdRead({required int version, required int address, required int register}) {
+Uint8List buildXdRead({required int version, required int address, required int register, int head = 0x7E}) {
   final adr = _h(address, 1);
   final tail = version == 0
       ? ''
@@ -64,7 +67,7 @@ Uint8List buildXdRead({required int version, required int address, required int 
           XdReg.deviceInfo => '0000',
           _ => '0000',
         };
-  final body = _hex('7E${_h(version, 1)}${adr}03${_h(register, 2)}0000$tail');
+  final body = _hex('${_h(head, 1)}${_h(version, 1)}${adr}03${_h(register, 2)}0000$tail');
   final crc = xdCrc(body);
   return Uint8List.fromList([...body, crc >> 8, crc & 0xFF, 0x0D]);
 }
@@ -89,12 +92,15 @@ class XdFrame {
 }
 
 /// Finds one complete frame in [rx]; returns it (and how many bytes to drop)
-/// or null if more data is needed. Garbage before 0x7E is skipped.
+/// or null if more data is needed. Garbage before the header (0x7E, or the
+/// alternative 0x1E some firmwares use) is skipped.
 ({Uint8List frame, int consumed})? extractXdFrame(List<int> rx) {
   var i = 0;
   while (true) {
-    i = rx.indexOf(0x7E, i);
-    if (i < 0 || rx.length - i < 11) return null;
+    while (i < rx.length && rx[i] != 0x7E && rx[i] != 0x1E) {
+      i++;
+    }
+    if (i >= rx.length || rx.length - i < 11) return null;
     final len = (rx[i + 6] << 8) | rx[i + 7];
     final total = 11 + len;
     if (len > 4096) {
@@ -123,9 +129,18 @@ XdFrame decodeXdFrame(List<int> raw) {
 }
 
 int _u16(List<int> d, int o) => (d[o] << 8) | d[o + 1];
+int _i32(List<int> d, int o) {
+  final v = (d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3];
+  return v >= 0x80000000 ? v - 0x100000000 : v;
+}
 
-/// Sign‑magnitude current: bit15 = negative, bit14 = unit flag, rest ×0.1 A.
-double _current(int w) => ((w & 0x3FFF) / 10.0) * ((w & 0x8000) != 0 ? -1 : 1);
+/// Sign‑magnitude current: bit15 = negative, bit14 = "has one decimal"
+/// (value in 0.1 A), otherwise whole amps; bits 13..0 = magnitude.
+double xdCurrent(int w) {
+  final mag = (w & 0x3FFF).toDouble();
+  final v = (w & 0x4000) != 0 ? mag / 10.0 : mag;
+  return (w & 0x8000) != 0 ? -v : v;
+}
 
 /// Register 140 – live pack data.
 class XdLive {
@@ -141,6 +156,7 @@ class XdLive {
     required this.soc,
     this.soh,
     this.balanceCurrent,
+    this.remainingMinutes,
   });
 
   final List<double> cellVoltages; // V
@@ -154,6 +170,13 @@ class XdLive {
   final int soc; // %
   final int? soh; // %
   final double? balanceCurrent; // A
+  final int? remainingMinutes;
+
+  /// Sensor names: the first two are MOSFET and PCB, the rest are cells.
+  List<String> get temperatureNames => [
+        for (var i = 0; i < temperatures.length; i++)
+          i == 0 ? 'MOSFET' : (i == 1 ? 'PCB' : 'Cell temp ${i - 1}'),
+      ];
 
   factory XdLive.parse(Uint8List d) {
     var p = 0;
@@ -171,7 +194,7 @@ class XdLive {
     final live = XdLive(
       cellVoltages: cells,
       temperatures: temps,
-      current: _current(_u16(d, p)),
+      current: xdCurrent(_u16(d, p)),
       voltage: _u16(d, p + 2) / 100.0,
       remainingAh: _u16(d, p + 4) / 10.0,
       fullAh: _u16(d, p + 6) / 10.0,
@@ -179,7 +202,8 @@ class XdLive {
       designAh: _u16(d, p + 10) / 10.0,
       soc: _u16(d, p + 12),
       soh: d.length >= p + 16 ? _u16(d, p + 14) : null,
-      balanceCurrent: d.length >= p + 14 + 18 ? _current(_u16(d, p + 14 + 16)) : null,
+      balanceCurrent: d.length >= p + 14 + 18 ? xdCurrent(_u16(d, p + 14 + 16)) : null,
+      remainingMinutes: d.length >= p + 14 + 10 ? _i32(d, p + 14 + 6) : null,
     );
     return live;
   }
@@ -205,7 +229,39 @@ class XdStatus {
     required this.chargeMos,
     required this.dischargeMos,
     required this.raw,
+    this.protect1 = 0,
+    this.protect2 = 0,
+    this.faults = 0,
+    this.warn1 = 0,
+    this.warn2 = 0,
   });
+
+  /// Status register 1 / 2 (protections), 5 (faults), warning registers.
+  final int protect1, protect2, faults, warn1, warn2;
+
+  static const _protect1 = [
+    'Cell over‑charge protection',
+    'Cell over‑discharge protection',
+    'Pack over‑charge protection',
+    'Pack over‑discharge protection',
+    'Charge over‑current protection',
+    'Discharge over‑current protection',
+    'Hardware protection',
+    'Charge voltage high',
+  ];
+  static const _protect2 = [
+    'Charge high‑temperature protection',
+    'Discharge high‑temperature protection',
+    'Charge low‑temperature protection',
+    'Discharge low‑temperature protection',
+    'MOSFET high‑temperature protection',
+    'Ambient high‑temperature protection',
+    'Ambient low‑temperature protection',
+  ];
+  static const _faults = ['Cell fault', 'Charge MOSFET fault', 'Discharge MOSFET fault', 'Temperature sensor fault'];
+
+  static List<String> _bits(int v, List<String> names, [String suffix = '']) =>
+      [for (var b = 0; b < names.length; b++) if (v & (1 << b) != 0) '${names[b]}$suffix'];
 
   final List<int> cellStates; // 0 = normal
   final List<int> tempStates;
@@ -215,6 +271,11 @@ class XdStatus {
   final Uint8List raw;
 
   List<String> get messages => [
+        ..._bits(faults, _faults),
+        ..._bits(protect1, _protect1),
+        ..._bits(protect2, _protect2),
+        ..._bits(warn1, _protect1.map((e) => e.replaceAll(' protection', '')).toList(), ' (warning)'),
+        ..._bits(warn2, _protect2.map((e) => e.replaceAll(' protection', '')).toList(), ' (warning)'),
         for (var i = 0; i < cellStates.length; i++)
           if (cellStates[i] != 0) 'Cell ${i + 1} alarm (code ${cellStates[i]})',
         for (var i = 0; i < tempStates.length; i++)
@@ -241,11 +302,25 @@ class XdStatus {
       };
     }
     if (d.length > p + 6) {
+      // BMS Meta reads the MOSFET state from status register 3.
       final mos = d[p + 6] & 0x0F;
       chg = mos & 0x02 != 0;
       dis = mos & 0x04 != 0;
     }
-    return XdStatus(cellStates: cells, tempStates: temps, mode: mode, chargeMos: chg, dischargeMos: dis, raw: d);
+    int at(int o) => d.length > p + o ? d[p + o] : 0;
+    return XdStatus(
+      cellStates: cells,
+      tempStates: temps,
+      mode: mode,
+      chargeMos: chg,
+      dischargeMos: dis,
+      raw: d,
+      protect1: at(4),
+      protect2: at(5),
+      faults: at(8),
+      warn1: at(11),
+      warn2: at(12),
+    );
   }
 }
 
@@ -253,6 +328,8 @@ class XdStatus {
 class XdInfo {
   XdInfo(this.softwareVersion, this.deviceName, this.serial);
   final String softwareVersion;
+
+  /// Manufacturer / device name field.
   final String deviceName;
   final String serial;
 

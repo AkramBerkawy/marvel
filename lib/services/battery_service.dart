@@ -26,6 +26,9 @@ class BatteryService extends DeviceService {
   /// XD generation that answered (0x01 newer, 0x00 older); null = unknown.
   int? xdVersion;
 
+  /// XD frame header that answered (0x7E, or 0x1E on some firmwares).
+  int xdHead = 0x7E;
+
   // ------------------------------------------------------------ Pylontech
   Future<PylonReply> request(int cid2, {String? infoHex, int? adr}) {
     final a = adr ?? address;
@@ -45,12 +48,13 @@ class BatteryService extends DeviceService {
   }
 
   // ------------------------------------------------------------------- XD
-  Future<XdFrame> xdRead(int register, {int? adr, int? version}) {
+  Future<XdFrame> xdRead(int register, {int? adr, int? version, int? head}) {
     final a = adr ?? address;
     final v = version ?? xdVersion ?? 1;
+    final h = head ?? xdHead;
     return exclusive((t) async {
       final raw = await t.transactWith(
-        buildXdRead(version: v, address: a, register: register),
+        buildXdRead(version: v, address: a, register: register, head: h),
         extractXdFrame,
         timeout: const Duration(milliseconds: 2500),
       );
@@ -62,10 +66,11 @@ class BatteryService extends DeviceService {
   Future<XdFrame> _xdReadAuto(int register) async {
     if (xdVersion != null) return xdRead(register);
     Object? last;
-    for (final v in const [1, 0]) {
+    for (final (h, v) in const [(0x7E, 1), (0x7E, 0), (0x1E, 1), (0x1E, 0)]) {
       try {
-        final f = await xdRead(register, version: v);
+        final f = await xdRead(register, version: v, head: h);
         xdVersion = v;
+        xdHead = h;
         return f;
       } catch (e) {
         last = e;
@@ -77,6 +82,7 @@ class BatteryService extends DeviceService {
   @override
   Future<void> onConnected() async {
     xdVersion = null;
+    xdHead = 0x7E;
     if (protocol == BmsProtocol.xd) {
       try {
         final i = XdInfo.parse((await _xdReadAuto(XdReg.deviceInfo)).data);
@@ -145,6 +151,7 @@ class BatteryService extends DeviceService {
       chargeMos: st?.chargeMos,
       dischargeMos: st?.dischargeMos,
       modeLabel: st?.mode.label,
+      temperatureNames: live.temperatureNames,
     );
   }
 

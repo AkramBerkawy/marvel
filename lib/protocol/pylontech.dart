@@ -147,6 +147,7 @@ class BmsAnalog {
     this.chargeMos,
     this.dischargeMos,
     this.modeLabel,
+    this.temperatureNames,
   });
 
   final List<double> cellVoltages; // V
@@ -165,6 +166,7 @@ class BmsAnalog {
   final bool? chargeMos;
   final bool? dischargeMos;
   final String? modeLabel;
+  final List<String>? temperatureNames;
 
   double get soc => socOverride ?? (totalAh <= 0 ? 0 : (remainingAh / totalAh * 100).clamp(0, 100));
   double get power => voltage * current;

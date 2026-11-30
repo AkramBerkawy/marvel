@@ -109,7 +109,12 @@ class BatteryPage extends StatelessWidget {
                     Metric('Max cell', a.maxCell.toStringAsFixed(3), unit: 'V'),
                     Metric('Min cell', a.minCell.toStringAsFixed(3), unit: 'V'),
                     for (var i = 0; i < a.temperatures.length; i++)
-                      Metric(i == 0 ? 'BMS temp' : 'Temp $i', a.temperatures[i].toStringAsFixed(1), unit: '°C'),
+                      Metric(
+                          a.temperatureNames != null && i < a.temperatureNames!.length
+                              ? a.temperatureNames![i]
+                              : (i == 0 ? 'BMS temp' : 'Temp $i'),
+                          a.temperatures[i].toStringAsFixed(1),
+                          unit: '°C'),
                     if (bms.info != null) ...[
                       Metric('Model', bms.info!.deviceName.isEmpty ? '—' : bms.info!.deviceName),
                       Metric('BMS version', bms.info!.softwareVersion.isEmpty ? '—' : bms.info!.softwareVersion),

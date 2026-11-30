@@ -84,6 +84,11 @@ interoperable. Marvel Manager talks to it directly over Bluetooth LE, with no cl
 - Tap the Bluetooth icon to scan. The battery advertises as `XDZN…`.
 - The address is usually **1**.
 
+The BMS is made by the OEM **XDZN (小电智能)**, which also supplies Wattcycle batteries. The OEM
+doesn't publish a protocol spec. The best public reference is the community's reverse‑engineered
+documentation of the Wattcycle app, which matches what BMS Meta does:
+[qume/wattcycle_ble – PROTOCOL.md](https://github.com/qume/wattcycle_ble/blob/main/PROTOCOL.md) (MIT).
+
 Protocol summary (`lib/protocol/xdbms.dart`):
 
 ```
